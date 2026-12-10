@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import sqlite3
 import stat
 import time
 from unittest.mock import patch
@@ -9,7 +10,9 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 import pytest
 
+from app import onboarding
 from app.main import app
+from tests.conftest import sign_in
 
 
 def sign(challenge: str, phone: str, when: int, event: str, key: str) -> str:
@@ -52,7 +55,7 @@ def test_verified_profile_multiple_parcels_and_isolation(tmp_path, monkeypatch) 
     assert stat.S_IMODE((tmp_path / 'farmers.sqlite3').stat().st_mode) == 0o600
     returning, new_csrf = verified_client('+51911111111', key)
     assert len(returning.get('/v1/me').json()['parcels']) == 2
-    assert first.get('/v1/me').status_code == 401
+    assert first.get('/v1/me').status_code == 200  # one session per device (spec 003)
     second, second_csrf = verified_client('+51922222222', key)
     denied = second.post(f"/v1/parcels/{a.json()['id']}/analyze", json={},
                          headers={'X-CSRF-Token': second_csrf})
@@ -128,10 +131,11 @@ def test_demo_onboarding_seeds_parcels_and_supports_crud_and_logout(tmp_path, mo
     monkeypatch.delenv('FIELD_SHIFT_KUSI_VERIFY_KEY', raising=False)
     client = TestClient(app)
 
+    assert client.post('/v1/onboarding/demo', json={'region': 'andes'}).status_code == 401
+    csrf = sign_in(client)
     demo_resp = client.post('/v1/onboarding/demo', json={'seed_parcels': True, 'bot_language': 'es'})
     assert demo_resp.status_code == 200
     assert demo_resp.json()['demo_mode'] is True
-    csrf = demo_resp.json()['csrf']
 
     me_resp = client.get('/v1/me')
     assert me_resp.status_code == 200
@@ -171,3 +175,123 @@ def test_demo_onboarding_seeds_parcels_and_supports_crud_and_logout(tmp_path, mo
     logout_resp = client.post('/v1/onboarding/logout')
     assert logout_resp.status_code == 200
     assert client.get('/v1/me').status_code == 401
+
+
+def test_accounts_are_isolated_and_guest_sessions_are_gone(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv('FIELD_SHIFT_DB', str(tmp_path / 'farmers.sqlite3'))
+    monkeypatch.delenv('FIELD_SHIFT_KUSI_VERIFY_KEY', raising=False)
+
+    guest_a = TestClient(app)
+    assert guest_a.post('/v1/onboarding/guest', json={'bot_language': 'es'}).status_code == 410
+    sign_in(guest_a, 'Agricultora A')
+
+    me_a = guest_a.get('/v1/me').json()
+    assert me_a['name'] == 'Agricultora A'
+    assert me_a['parcels'] == []
+
+    csrf_a = me_a['csrf']
+    created = guest_a.post(
+        '/v1/parcels',
+        json={
+            'name': 'Parcela 1',
+            'lat': -12.065,
+            'lon': -75.205,
+            'current_crop': 'maize_continuous',
+            'irrigation': 'irrigated',
+            'priority': 'water',
+            'soil_texture': 'unknown',
+            'has_livestock': False,
+            'area_ha': 1.5,
+            'planting_date': '2026-10-15',
+            'polygon': [[-12.064, -75.206], [-12.064, -75.204], [-12.066, -75.204], [-12.066, -75.206]],
+        },
+        headers={'X-CSRF-Token': csrf_a},
+    )
+    assert created.status_code == 200
+    created_body = created.json()
+    assert created_body['planting_date'] == '2026-10-15'
+    assert created_body['planting_month'] == 10
+
+    listed = guest_a.get('/v1/me').json()['parcels']
+    assert len(listed) == 1
+    assert listed[0]['planting_date'] == '2026-10-15'
+    assert listed[0]['planting_month'] == 10
+
+    updated = guest_a.put(
+        f"/v1/parcels/{created_body['id']}",
+        json={
+            'name': 'Parcela 1 Editada',
+            'lat': -12.065,
+            'lon': -75.205,
+            'current_crop': 'potato_continuous',
+            'irrigation': 'rainfed',
+            'priority': 'soil_health',
+            'soil_texture': 'loam',
+            'has_livestock': False,
+            'area_ha': 1.5,
+            'planting_date': '2026-11-20',
+            'polygon': [[-12.064, -75.206], [-12.064, -75.204], [-12.066, -75.204], [-12.066, -75.206]],
+        },
+        headers={'X-CSRF-Token': csrf_a},
+    )
+    assert updated.status_code == 200
+    assert updated.json()['planting_date'] == '2026-11-20'
+    assert updated.json()['planting_month'] == 11
+
+    stored_parcel = onboarding.get_parcel(
+        onboarding.farmer(guest_a.cookies.get('field_shift_session'))['id'],
+        created_body['id'],
+    )
+    assert stored_parcel['planting_date'] == '2026-11-20'
+    assert stored_parcel['planting_month'] == 11
+
+    guest_b = TestClient(app)
+    sign_in(guest_b, 'Agricultor B')
+    me_b = guest_b.get('/v1/me').json()
+    assert me_b['parcels'] == []
+    denied = guest_b.put(
+        f"/v1/parcels/{created_body['id']}",
+        json={'name': 'Hijack', 'lat': -12.0, 'lon': -75.0},
+        headers={'X-CSRF-Token': me_b['csrf']},
+    )
+    assert denied.status_code == 404
+
+
+def test_sqlite_migration_adds_planting_date_to_existing_table(tmp_path, monkeypatch) -> None:
+    db_path = tmp_path / 'legacy.sqlite3'
+    monkeypatch.setenv('FIELD_SHIFT_DB', str(db_path))
+
+    conn = sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE farmers (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, phone_digest TEXT NOT NULL,
+            phone_last4 TEXT NOT NULL, verified_at INTEGER, session_digest TEXT,
+            csrf TEXT, session_expires INTEGER, challenge TEXT UNIQUE, challenge_expires INTEGER,
+            claim_digest TEXT, claim_expires INTEGER
+        );
+        CREATE TABLE parcels (
+            id TEXT PRIMARY KEY, farmer_id TEXT NOT NULL REFERENCES farmers(id),
+            name TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
+            current_crop TEXT NOT NULL, irrigation TEXT NOT NULL,
+            priority TEXT NOT NULL, soil_texture TEXT NOT NULL,
+            has_livestock INTEGER NOT NULL DEFAULT 0,
+            area_ha REAL,
+            planting_month INTEGER,
+            polygon_json TEXT
+        );
+        INSERT INTO farmers (id, name, phone_digest, phone_last4, verified_at)
+        VALUES ('f1', 'Legacy Farmer', 'd1', '1234', 1700000000);
+        INSERT INTO parcels (id, farmer_id, name, lat, lon, current_crop, irrigation, priority, soil_texture, has_livestock, area_ha, planting_month)
+        VALUES ('p1', 'f1', 'Legacy Parcel', -12.0, -75.2, 'potato_continuous', 'rainfed', 'water', 'loam', 0, 2.0, 9);
+    """)
+    conn.commit()
+    conn.close()
+
+    with onboarding.connect() as migrated:
+        cols = {r[1] for r in migrated.execute('PRAGMA table_info(parcels)').fetchall()}
+        assert 'planting_date' in cols
+
+    parcels = onboarding.list_parcels('f1')
+    assert len(parcels) == 1
+    assert parcels[0]['planting_month'] == 9
+    assert parcels[0]['planting_date'] is None

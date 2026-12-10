@@ -1,0 +1,18 @@
+{
+  "backend_tests_passed": 115,
+  "frontend_checks_passed": 34,
+  "production_build": "passed",
+  "live_api_languages": [
+    "es",
+    "en",
+    "pt",
+    "fr",
+    "hi",
+    "sw",
+    "qu"
+  ],
+  "visual_browser_review": "not available: no browser connected",
+  "quechua_free_chat": "blocked pending native review",
+  "speech_test": "four synthetic eSpeak NG recordings; word errors observed; new locales require transcript review",
+  "data_volume": "nasa_soryntel_field_shift_data preserved"
+}

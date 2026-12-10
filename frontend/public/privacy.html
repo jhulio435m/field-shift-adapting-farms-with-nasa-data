@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>YACHA — Privacy Policy</title>
+  <meta name="description" content="Privacy policy for YACHA and YachaBot (WhatsApp and Telegram)." />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <style>
+    :root { --bg:#09090b; --fg:#e4e4e7; --muted:#a1a1aa; --accent:#a3e635; --border:#27272a; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.65 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+    main { max-width: 760px; margin: 0 auto; padding: 40px 16px 64px; }
+    h1 { font-size: 1.8rem; margin: 0 0 4px; }
+    h2 { font-size: 1.15rem; margin: 32px 0 8px; color: var(--accent); }
+    p, li { color: var(--fg); }
+    .muted { color: var(--muted); font-size: .9rem; }
+    a { color: var(--accent); }
+    hr { border: 0; border-top: 1px solid var(--border); margin: 40px 0; }
+    ul { padding-left: 1.2rem; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>YACHA Privacy Policy</h1>
+  <p class="muted">Last updated: November 16, 2026 · Applies to yacha.soryntel.com and YachaBot on WhatsApp and Telegram.</p>
+
+  <p>YACHA is an agro-climate decision-support project built for the NASA International Space Apps Challenge. YachaBot is its chat assistant. This page explains what data we handle and why.</p>
+
+  <h2>What we receive</h2>
+  <ul>
+    <li><strong>Your chat identifier</strong>: your WhatsApp phone number or Telegram chat ID, used only to reply to you.</li>
+    <li><strong>Your messages</strong>: the text you send, and voice notes, which are converted to text so the bot can answer.</li>
+    <li><strong>Location you choose to share</strong>: the coordinates of your field, used to look up its climate.</li>
+    <li><strong>On the website</strong>: the fields (plots) you draw and the analyses you run, if you create a session.</li>
+  </ul>
+
+  <h2>How we use it</h2>
+  <ul>
+    <li>To query public climate data for your location (NASA POWER, NASA NEX-GDDP-CMIP6 and an ECMWF forecast via Open-Meteo) and explain it to you.</li>
+    <li>To generate the reply: your message and the climate data are sent to an AI provider (Groq) for text generation and speech-to-text. They are not used to train models on our behalf.</li>
+    <li>We do not sell your data, show ads, or send you marketing messages.</li>
+  </ul>
+
+  <h2>How long we keep it</h2>
+  <ul>
+    <li><strong>Chat conversations</strong> (recent messages and the shared location) are kept only in server memory for up to 6 hours to keep the conversation coherent, and are not written to a database. Message IDs are kept briefly in memory to avoid answering twice.</li>
+    <li><strong>Voice notes</strong> are transcribed and discarded; we do not store the audio.</li>
+    <li><strong>Website plots and analyses</strong> are stored with your session so you can come back to them; you can delete any plot at any time.</li>
+  </ul>
+
+  <h2>Third parties</h2>
+  <p>Messages travel through WhatsApp (Meta) or Telegram, under their own privacy policies. Replies are generated with Groq. Location coordinates are sent to the public climate services listed above. The site is served through Cloudflare.</p>
+
+  <h2>Your choices</h2>
+  <p>You can stop using YachaBot at any time by no longer writing to it; your chat context then expires automatically within 6 hours. On the website you can delete your plots at any time.</p>
+
+  <h2>Contact</h2>
+  <p>Questions about this policy: contact the YACHA team through our NASA Space Apps project page.</p>
+
+  <hr />
+
+  <h1>Política de privacidad de YACHA</h1>
+  <p class="muted">Resumen en español.</p>
+  <ul>
+    <li>Recibimos tu identificador de chat (número de WhatsApp o ID de Telegram), tus mensajes, tus notas de voz (convertidas a texto) y la ubicación que decidas compartir.</li>
+    <li>Los usamos solo para consultar datos climáticos públicos (NASA POWER, NEX-GDDP-CMIP6, pronóstico ECMWF vía Open-Meteo) y responderte; el texto se genera con Groq.</li>
+    <li>Las conversaciones se guardan solo en memoria hasta 6 horas y no se escriben en una base de datos; el audio no se almacena.</li>
+    <li>No vendemos tus datos, no mostramos publicidad ni enviamos mensajes de marketing.</li>
+  </ul>
+</main>
+</body>
+</html>

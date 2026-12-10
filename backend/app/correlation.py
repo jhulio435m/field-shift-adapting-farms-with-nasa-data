@@ -5,8 +5,13 @@ from __future__ import annotations
 import asyncio
 import datetime
 import math
+
 import httpx
+import numpy as np
 from pydantic import BaseModel
+from scipy import stats
+
+from .ttl_cache import async_ttl_cache
 
 NASA_MONTHLY_URL = "https://power.larc.nasa.gov/api/temporal/monthly/point"
 STAC_SEARCH_URL = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
@@ -19,6 +24,10 @@ class HistoricalCorrelationSummary(BaseModel):
     temp_trend_c_per_decade: float
     precip_change_pct_recent_5y: float
     rain_soil_moisture_corr: float
+    # Statistical uncertainty (SciPy): two-sided p-values and 95% confidence interval of the decadal trend.
+    temp_trend_p_value: float | None = None
+    temp_trend_ci95_c_per_decade: tuple[float, float] | None = None
+    rain_soil_moisture_p_value: float | None = None
     drought_years_last_20: int
     sentinel2_clear_scenes_12m: int
     latest_ndvi: float | None = None
@@ -28,31 +37,32 @@ class HistoricalCorrelationSummary(BaseModel):
     correlation_interpretation_agronomist: str
 
 
-def _pearson_r(xs: list[float], ys: list[float]) -> float:
-    n = len(xs)
-    if n < 3:
-        return 0.0
-    mx = sum(xs) / n
-    my = sum(ys) / n
-    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
-    den_x = math.sqrt(sum((x - mx) ** 2 for x in xs))
-    den_y = math.sqrt(sum((y - my) ** 2 for y in ys))
-    if den_x == 0.0 or den_y == 0.0:
-        return 0.0
-    return max(-1.0, min(1.0, num / (den_x * den_y)))
+def _pearson(xs: list[float], ys: list[float]) -> tuple[float, float | None]:
+    """Pearson r and two-sided p-value (scipy.stats.pearsonr). (0, None) when undefined."""
+    x, y = np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)
+    if x.size < 3 or np.ptp(x) == 0.0 or np.ptp(y) == 0.0:
+        return 0.0, None
+    res = stats.pearsonr(x, y)
+    return float(np.clip(res.statistic, -1.0, 1.0)), float(res.pvalue)
 
 
-def _linear_slope_per_decade(years: list[int], values: list[float]) -> float:
-    n = len(years)
-    if n < 3:
-        return 0.0
-    mx = sum(years) / n
-    my = sum(values) / n
-    num = sum((y - mx) * (v - my) for y, v in zip(years, values))
-    den = sum((y - mx) ** 2 for y in years)
-    if den == 0.0:
-        return 0.0
-    return (num / den) * 10.0
+def _trend_per_decade(years: list[int], values: list[float]) -> tuple[float, float | None, tuple[float, float] | None]:
+    """OLS slope ×10 (scipy.stats.linregress) with p-value and 95% CI from the t distribution."""
+    x, y = np.asarray(years, dtype=float), np.asarray(values, dtype=float)
+    if x.size < 3 or np.ptp(x) == 0.0:
+        return 0.0, None, None
+    fit = stats.linregress(x, y)
+    if not np.isfinite(fit.stderr):
+        return float(fit.slope) * 10.0, None, None
+    half = float(stats.t.ppf(0.975, x.size - 2)) * float(fit.stderr) * 10.0
+    slope = float(fit.slope) * 10.0
+    return slope, float(fit.pvalue), (slope - half, slope + half)
+
+
+def _fmt_p(p: float | None) -> str:
+    if p is None:
+        return "n/d"
+    return "<0.001" if p < 0.001 else f"{p:.3f}"
 
 
 async def _fetch_sentinel2_ndvi(lat: float, lon: float) -> tuple[int, float | None, str | None, str]:
@@ -104,6 +114,7 @@ async def _fetch_sentinel2_ndvi(lat: float, lon: float) -> tuple[int, float | No
         return 0, None, None, "sin_dato"
 
 
+@async_ttl_cache(ttl_seconds=24 * 3600, should_cache=lambda summary: summary.live_historical)
 async def fetch_historical_correlation(lat: float, lon: float) -> HistoricalCorrelationSummary:
     """Analyze 2005-2024 NASA POWER monthly series and Sentinel-2 10m NDVI."""
     power_task = _fetch_power_20y(lat, lon)
@@ -152,23 +163,25 @@ async def fetch_historical_correlation(lat: float, lon: float) -> HistoricalCorr
 
     years = sorted(y for y in yearly_temp if len(yearly_temp[y]) >= 10)
     annual_temps = [sum(yearly_temp[y]) / len(yearly_temp[y]) for y in years]
-    temp_trend = round(_linear_slope_per_decade(years, annual_temps), 2)
+    trend, temp_p, temp_ci = _trend_per_decade(years, annual_temps)
+    temp_trend = round(trend, 2)
+    temp_ci = (round(temp_ci[0], 2), round(temp_ci[1], 2)) if temp_ci else None
 
     rain_years = sorted(y for y in yearly_rain if len(yearly_rain[y]) >= 10)
     annual_rains = {y: (sum(yearly_rain[y]) / len(yearly_rain[y])) * 365.0 for y in rain_years}
     if len(rain_years) >= 8:
-        baseline_rains = [annual_rains[y] for y in rain_years[:-5]]
-        recent_rains = [annual_rains[y] for y in rain_years[-5:]]
-        base_avg = sum(baseline_rains) / len(baseline_rains)
-        rec_avg = sum(recent_rains) / len(recent_rains)
+        rains = np.array([annual_rains[y] for y in rain_years])
+        base_avg = float(rains[:-5].mean())
+        rec_avg = float(rains[-5:].mean())
         precip_change_pct = round(((rec_avg - base_avg) / max(1.0, base_avg)) * 100.0, 1)
-        mean_all_rain = sum(annual_rains.values()) / len(annual_rains)
-        drought_years = sum(1 for v in annual_rains.values() if v < 0.8 * mean_all_rain)
+        drought_years = int(np.count_nonzero(rains < 0.8 * rains.mean()))
     else:
         precip_change_pct = 0.0
         drought_years = 0
 
-    corr = round(_pearson_r(monthly_rain, monthly_wet), 2)
+    r, corr_p = _pearson(monthly_rain, monthly_wet)
+    corr = round(r, 2)
+    ci_txt = f" (IC95% {temp_ci[0]:+.2f} a {temp_ci[1]:+.2f}, p={_fmt_p(temp_p)})" if temp_ci else ""
 
     corr_farmer = (f"La lluvia y la humedad superficial estimada varian juntas (r={corr:.2f}). "
                    "Esta correlacion regional no mide la capacidad de retencion de tu parcela.")
@@ -185,6 +198,9 @@ async def fetch_historical_correlation(lat: float, lon: float) -> HistoricalCorr
         temp_trend_c_per_decade=temp_trend,
         precip_change_pct_recent_5y=precip_change_pct,
         rain_soil_moisture_corr=corr,
+        temp_trend_p_value=temp_p,
+        temp_trend_ci95_c_per_decade=temp_ci,
+        rain_soil_moisture_p_value=corr_p,
         drought_years_last_20=drought_years,
         sentinel2_clear_scenes_12m=s2_count,
         latest_ndvi=ndvi,
@@ -192,9 +208,9 @@ async def fetch_historical_correlation(lat: float, lon: float) -> HistoricalCorr
         vegetation_status=veg_status,
         correlation_interpretation_farmer=f"{trend_farmer} {corr_farmer}",
         correlation_interpretation_agronomist=(
-            f"NASA POWER 20y ({len(years)} anos): tendencia termica {temp_trend:+.2f} C/decada, "
+            f"NASA POWER 20y ({len(years)} anos): tendencia termica {temp_trend:+.2f} C/decada{ci_txt}, "
             f"delta lluvia ultimos 5 anos {precip_change_pct:+.1f}%, anos secos (<80% media): {drought_years}, "
-            f"Pearson r(PRECTOTCORR, GWETTOP)={corr:.2f}. Escenas Sentinel-2 L2A (<25% nubes): {s2_count}{ndvi_note_agro}."
+            f"Pearson r(PRECTOTCORR, GWETTOP)={corr:.2f} (p={_fmt_p(corr_p)}, n={len(monthly_rain)}). Escenas Sentinel-2 L2A (<25% nubes): {s2_count}{ndvi_note_agro}."
         ),
     )
 

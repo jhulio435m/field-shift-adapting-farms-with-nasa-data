@@ -1,0 +1,65 @@
+[
+  {
+    "code": "en",
+    "name": "English",
+    "formatLocale": "en-US",
+    "modelName": "English",
+    "experimental": false,
+    "speechInput": true,
+    "freeChat": true
+  },
+  {
+    "code": "es",
+    "name": "Español",
+    "formatLocale": "es-PE",
+    "modelName": "Spanish",
+    "experimental": false,
+    "speechInput": true,
+    "freeChat": true
+  },
+  {
+    "code": "pt",
+    "name": "Português",
+    "formatLocale": "pt-BR",
+    "modelName": "Portuguese",
+    "experimental": false,
+    "speechInput": true,
+    "freeChat": true
+  },
+  {
+    "code": "fr",
+    "name": "Français",
+    "formatLocale": "fr-FR",
+    "modelName": "French",
+    "experimental": false,
+    "speechInput": true,
+    "freeChat": true
+  },
+  {
+    "code": "hi",
+    "name": "हिन्दी",
+    "formatLocale": "hi-IN",
+    "modelName": "Hindi (Devanagari)",
+    "experimental": false,
+    "speechInput": true,
+    "freeChat": true
+  },
+  {
+    "code": "sw",
+    "name": "Kiswahili",
+    "formatLocale": "sw-KE",
+    "modelName": "Swahili",
+    "experimental": false,
+    "speechInput": true,
+    "freeChat": true
+  },
+  {
+    "code": "qu",
+    "name": "Runa Simi · Cusco-Collao (beta)",
+    "formatLocale": "es-PE",
+    "modelName": "Southern Quechua, Cusco-Collao variety",
+    "experimental": true,
+    "speechInput": false,
+    "freeChat": false
+  }
+]

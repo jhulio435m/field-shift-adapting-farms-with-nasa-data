@@ -114,3 +114,14 @@ def test_weekly_alerts_and_telegram_webhook() -> None:
         },
     )
     assert tg_resp.status_code == 410
+
+
+def test_alias_host_redirects_to_canonical(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    monkeypatch.setattr(main, "_REDIRECT_HOSTS", {"www.yacha.soryntel.com"})
+    monkeypatch.setattr(main, "_CANONICAL_URL", "https://yacha.soryntel.com")
+    c = TestClient(main.app)
+    r = c.get("/kusi?x=1", headers={"host": "www.yacha.soryntel.com"}, follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == "https://yacha.soryntel.com/kusi?x=1"
+    assert c.get("/health", headers={"host": "yacha.soryntel.com"}).status_code == 200

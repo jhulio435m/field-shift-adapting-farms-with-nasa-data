@@ -1,5 +1,4 @@
-import { tr } from '../i18n';
-import type { Language, Parcel } from '../types';
+import type { Parcel } from '../types';
 
 export type CropVisualType =
   | 'potato'
@@ -11,18 +10,6 @@ export type CropVisualType =
   | 'cover'
   | 'vegetable';
 
-export interface SeedPlan {
-  cropTitle: string;
-  cropType: CropVisualType;
-  seedRateKgHa: number;
-  totalSeedKg: number;
-  sacks50kg: number;
-  sackLabel: string;
-  rowSpacingCm: number;
-  plantSpacingCm: number;
-  estimatedPlants: number;
-  furrowAdvice: string;
-}
 
 const EARTH_RADIUS_M = 6378137;
 const DEG_TO_RAD = Math.PI / 180;
@@ -83,6 +70,31 @@ export function computePolygonCentroid(vertices: [number, number][]): [number, n
 }
 
 /**
+ * Builds an editable provisional square polygon centered at (cLat, cLon)
+ * approximating target area in hectares (default ~1.0 ha).
+ */
+export function buildProvisionalSquarePolygon(
+  cLat: number,
+  cLon: number,
+  areaHa = 1.0,
+): [number, number][] {
+  const safeHa = areaHa > 0.05 ? areaHa : 1.0;
+  const sideM = Math.sqrt(safeHa * 10000);
+  const halfM = sideM / 2;
+  const mPerDegLat = 111132;
+  const mPerDegLon = Math.max(20000, 111320 * Math.cos(cLat * DEG_TO_RAD));
+  const dLat = halfM / mPerDegLat;
+  const dLon = halfM / mPerDegLon;
+
+  return [
+    [Number((cLat + dLat).toFixed(6)), Number((cLon - dLon).toFixed(6))],
+    [Number((cLat + dLat).toFixed(6)), Number((cLon + dLon).toFixed(6))],
+    [Number((cLat - dLat).toFixed(6)), Number((cLon + dLon).toFixed(6))],
+    [Number((cLat - dLat).toFixed(6)), Number((cLon - dLon).toFixed(6))],
+  ];
+}
+
+/**
  * Returns saved parcel polygon if valid (>=3 vertices), otherwise builds a synthetic
  * slightly irregular 4-corner agricultural field scaled to area_ha around (lat, lon).
  */
@@ -90,16 +102,22 @@ export function getEffectivePolygon(
   parcel: Parcel | null | undefined,
   fallbackLat: number,
   fallbackLon: number,
+  targetAreaHa?: number,
 ): [number, number][] {
   if (parcel?.polygon && parcel.polygon.length >= 3) {
     return parcel.polygon;
   }
   const cLat = parcel ? parcel.lat : fallbackLat;
   const cLon = parcel ? parcel.lon : fallbackLon;
-  const targetHa = parcel?.area_ha && parcel.area_ha > 0.05 ? parcel.area_ha : 2.0;
+  const targetHa =
+    targetAreaHa && targetAreaHa > 0.05
+      ? targetAreaHa
+      : parcel?.area_ha && parcel.area_ha > 0.05
+        ? parcel.area_ha
+        : 2.0;
   const areaM2 = targetHa * 10000;
   const halfH = Math.sqrt(areaM2 * 0.78) / 2;
-  const halfW = (areaM2 / (halfH * 2)) / 2;
+  const halfW = areaM2 / (halfH * 2) / 2;
   const mPerDegLat = 111132;
   const mPerDegLon = Math.max(20000, 111320 * Math.cos(cLat * DEG_TO_RAD));
   const dLat = halfH / mPerDegLat;
@@ -125,74 +143,4 @@ export function classifyCropVisual(label: string): CropVisualType {
     return 'cover';
   if (/trigo|cebada|sorgo|wheat|barley|sorghum|millet|cereal/.test(txt)) return 'grain';
   return 'vegetable';
-}
-
-interface CropAgronomySpec {
-  seedRateKgHa: number;
-  sackWeightKg: number;
-  rowSpacingCm: number;
-  plantSpacingCm: number;
-}
-
-const AGRONOMY_SPECS: Record<CropVisualType, CropAgronomySpec> = {
-  potato: { seedRateKgHa: 1800, sackWeightKg: 50, rowSpacingCm: 90, plantSpacingCm: 30 },
-  maize: { seedRateKgHa: 28, sackWeightKg: 25, rowSpacingCm: 80, plantSpacingCm: 25 },
-  legume: { seedRateKgHa: 65, sackWeightKg: 50, rowSpacingCm: 50, plantSpacingCm: 15 },
-  rice: { seedRateKgHa: 95, sackWeightKg: 50, rowSpacingCm: 25, plantSpacingCm: 15 },
-  grain: { seedRateKgHa: 120, sackWeightKg: 50, rowSpacingCm: 20, plantSpacingCm: 5 },
-  quinoa: { seedRateKgHa: 12, sackWeightKg: 25, rowSpacingCm: 60, plantSpacingCm: 10 },
-  cover: { seedRateKgHa: 55, sackWeightKg: 25, rowSpacingCm: 25, plantSpacingCm: 8 },
-  vegetable: { seedRateKgHa: 6, sackWeightKg: 10, rowSpacingCm: 50, plantSpacingCm: 25 },
-};
-
-export function computeSeedPlan(
-  stepLabel: string,
-  areaHa: number,
-  slopePct: number | null,
-  language: Language,
-): SeedPlan {
-  const safeArea = areaHa > 0.05 ? areaHa : 1.0;
-  const cropType = classifyCropVisual(stepLabel);
-  const spec = AGRONOMY_SPECS[cropType];
-  const totalSeedKg = Math.round(spec.seedRateKgHa * safeArea);
-  const sacksCount = Number((totalSeedKg / spec.sackWeightKg).toFixed(1));
-  const areaM2 = safeArea * 10000;
-  const plantsPerM2 = 10000 / (spec.rowSpacingCm * spec.plantSpacingCm);
-  const estimatedPlants = Math.round(areaM2 * plantsPerM2);
-
-  const highSlope = slopePct !== null && slopePct >= 5;
-  const furrowAdvice = highSlope
-    ? tr(
-        language,
-        `Pendiente ${slopePct?.toFixed(1)}% (SRTM): trazar surcos en curvas a nivel para frenar lavado de suelo y retener lluvia.`,
-        `Slope ${slopePct?.toFixed(1)}% (SRTM): align furrows along contour lines to slow runoff and retain rainfall.`,
-      )
-    : tr(
-        language,
-        slopePct !== null
-          ? `Pendiente suave (${slopePct.toFixed(1)}% SRTM): surcos rectos orientados Norte–Sur para captar sol uniforme.`
-          : 'Terreno uniforme: surcos rectos espaciados según densidad recomendada.',
-        slopePct !== null
-          ? `Gentle slope (${slopePct.toFixed(1)}% SRTM): straight North–South rows for even sun capture.`
-          : 'Even terrain: straight rows following recommended spacing.',
-      );
-
-  const sackLabel = tr(
-    language,
-    `${sacksCount} sacos de ${spec.sackWeightKg} kg`,
-    `${sacksCount} × ${spec.sackWeightKg} kg bags`,
-  );
-
-  return {
-    cropTitle: stepLabel,
-    cropType,
-    seedRateKgHa: spec.seedRateKgHa,
-    totalSeedKg,
-    sacks50kg: sacksCount,
-    sackLabel,
-    rowSpacingCm: spec.rowSpacingCm,
-    plantSpacingCm: spec.plantSpacingCm,
-    estimatedPlants,
-    furrowAdvice,
-  };
 }

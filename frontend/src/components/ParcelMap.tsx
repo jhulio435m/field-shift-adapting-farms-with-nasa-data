@@ -1,18 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { parcelMarkerIcon } from '../lib/parcelMarkerIcon';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { LocateControl } from 'leaflet.locatecontrol';
+import 'leaflet.locatecontrol/dist/L.Control.Locate.min.css';
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
-  CircleDot,
   CloudRain,
   Droplets,
   Layers,
   Map as MapIcon,
-  Mountain,
   PenTool,
-  Plus,
   RotateCcw,
   Snowflake,
   Sprout,
@@ -21,13 +19,13 @@ import {
 } from 'lucide-react';
 import { tr } from '../i18n';
 import {
+  buildProvisionalSquarePolygon,
   computePolygonAreaHa,
   computePolygonCentroid,
   computePolygonPerimeterM,
   getEffectivePolygon,
 } from '../lib/parcelGeometry';
-import type { CropKey, Language, Parcel, ParcelDiagnosis } from '../types';
-import { Button } from './ui/button';
+import type { Language, Parcel, ParcelDiagnosis } from '../types';
 
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
@@ -44,27 +42,26 @@ type NasaFilterKey = 'none' | 'precip' | 'soil' | 'lst' | 'ndvi' | 'water';
 type GibsMosaicDate = '2026-07-01' | '2026-02-15' | '2025-07-01';
 
 interface ParcelMapProps {
-  lat: number;
-  lon: number;
+  lat: number | null;
+  lon: number | null;
   language: Language;
-  focusZoom?: boolean;
+  focusZoom?: number;
+  cameraState?: MutableRefObject<{ center: [number, number]; zoom: number; consumedFocus: number }>;
   parcels?: Parcel[];
   focusedParcel?: Parcel | null;
   diagnosis?: ParcelDiagnosis | null;
   pendingPolygon?: [number, number][] | null;
   externalDrawTrigger?: number;
+  externalLocateTrigger?: number;
   onSelectCoords: (lat: number, lon: number) => void;
   onSelectParcel?: (id: string) => void;
-  onStartNewParcelAtCoords?: () => void;
-  onSaveDrawnParcel?: (
+  onPolygonComplete?: (
     polygon: [number, number][],
     areaHa: number,
     centroidLat: number,
     centroidLon: number,
-    mode: 'create' | 'update',
-    customName?: string,
-    crop?: CropKey,
-  ) => Promise<void> | void;
+    isEstimated: boolean,
+  ) => void;
 }
 
 interface FilterOptionConfig {
@@ -97,37 +94,47 @@ function getGibsLayerUrl(key: Exclude<NasaFilterKey, 'none'>, date: GibsMosaicDa
 }
 
 export function ParcelMap({
-  lat,
-  lon,
+  lat: selectedLat,
+  lon: selectedLon,
   language,
-  focusZoom = false,
+  focusZoom = 0,
+  cameraState: externalCameraState,
   parcels = [],
   focusedParcel = null,
   diagnosis = null,
   pendingPolygon = null,
   externalDrawTrigger = 0,
+  externalLocateTrigger = 0,
   onSelectCoords,
   onSelectParcel,
-  onStartNewParcelAtCoords,
-  onSaveDrawnParcel,
+  onPolygonComplete,
 }: ParcelMapProps) {
+  // Neutral internal coordinates only; never select or analyze this fallback.
+  const internalCameraState = useRef<{ center: [number, number]; zoom: number; consumedFocus: number }>({ center: [15, 0], zoom: 2, consumedFocus: 0 });
+  const cameraState = externalCameraState ?? internalCameraState;
+  const lat = selectedLat ?? 0;
+  const lon = selectedLon ?? 0;
+  const hasSelection = selectedLat !== null && selectedLon !== null;
+  const [mapZoom, setMapZoom] = useState(2);
   const [baseMap, setBaseMap] = useState<BaseMapKey>('osm');
   const [activeFilter, setActiveFilter] = useState<NasaFilterKey>('none');
   const [mosaicDate, setMosaicDate] = useState<GibsMosaicDate>('2026-07-01');
   const [layerOpacity, setLayerOpacity] = useState<number>(0.7);
-  const [showHalo, setShowHalo] = useState<boolean>(true);
   const [controlsOpen, setControlsOpen] = useState<boolean>(false);
   const [isDrawing, setIsDrawing] = useState<boolean>(false);
   const [draftVertices, setDraftVertices] = useState<[number, number][]>([]);
-  const [drawName, setDrawName] = useState<string>('');
-  const [drawCrop, setDrawCrop] = useState<CropKey>('potato_continuous');
-  const [savingPolygon, setSavingPolygon] = useState<boolean>(false);
+  const [locatedPoint, setLocatedPoint] = useState<{
+    lat: number;
+    lon: number;
+    accuracyM: number;
+  } | null>(null);
+  const [locateError, setLocateError] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const controlsOverlayRef = useRef<HTMLDivElement | null>(null);
-  const legendOverlayRef = useRef<HTMLDivElement | null>(null);
   const drawOverlayRef = useRef<HTMLDivElement | null>(null);
+  const locateOverlayRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const locateControlRef = useRef<LocateControl | null>(null);
   const pinMarkerRef = useRef<L.Marker | null>(null);
   const parcelGroupRef = useRef<L.LayerGroup | null>(null);
   const thematicGroupRef = useRef<L.LayerGroup | null>(null);
@@ -141,13 +148,16 @@ export function ParcelMap({
   onSelectParcelRef.current = onSelectParcel;
   const isDrawingRef = useRef(isDrawing);
   isDrawingRef.current = isDrawing;
+  const languageRef = useRef(language);
+  languageRef.current = language;
   const lastDrawTriggerRef = useRef(externalDrawTrigger);
+  const lastLocateTriggerRef = useRef(externalLocateTrigger);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
+      attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 18,
     });
     const satelliteLayer = L.tileLayer(
@@ -163,41 +173,102 @@ export function ParcelMap({
     });
 
     const gibsPrecip = L.tileLayer(getGibsLayerUrl('precip', '2026-07-01'), {
-      opacity: 0.7,
+      opacity: 0.55,
       maxNativeZoom: 6,
-      maxZoom: 18,
+      maxZoom: 9,
+      className: 'gibs-layer',
       attribution: 'NASA GPM IMERG',
     });
     const gibsSoil = L.tileLayer(getGibsLayerUrl('soil', '2026-07-01'), {
-      opacity: 0.7,
+      opacity: 0.55,
       maxNativeZoom: 6,
-      maxZoom: 18,
+      maxZoom: 9,
+      className: 'gibs-layer',
       attribution: 'NASA SMAP L4 Soil Moisture',
     });
     const gibsLst = L.tileLayer(getGibsLayerUrl('lst', '2026-07-01'), {
-      opacity: 0.7,
+      opacity: 0.55,
       maxNativeZoom: 7,
-      maxZoom: 18,
+      maxZoom: 10,
+      className: 'gibs-layer',
       attribution: 'NASA MODIS LST Night',
     });
     const gibsNdvi = L.tileLayer(getGibsLayerUrl('ndvi', '2026-07-01'), {
-      opacity: 0.7,
+      opacity: 0.55,
       maxNativeZoom: 9,
-      maxZoom: 18,
+      maxZoom: 12,
+      className: 'gibs-layer',
       attribution: 'NASA MODIS NDVI 16-Day',
     });
     const gibsWater = L.tileLayer(getGibsLayerUrl('water', '2026-07-01'), {
-      opacity: 0.7,
+      opacity: 0.55,
       maxNativeZoom: 9,
-      maxZoom: 18,
+      maxZoom: 12,
+      className: 'gibs-layer',
       attribution: 'NASA MODIS Bands 7-2-1',
     });
 
-    const map = L.map(containerRef.current, { layers: [osmLayer] }).setView([lat, lon], 7);
+    const map = L.map(containerRef.current, { layers: [osmLayer], minZoom: 2, worldCopyJump: true }).setView(cameraState.current.center, cameraState.current.zoom);
+    const rememberView = () => {
+      const center = map.getCenter();
+      cameraState.current = { ...cameraState.current, center: [center.lat, center.lng], zoom: map.getZoom() };
+    };
+    map.on('moveend zoomend', rememberView);
+    map.on('zoomend', () => setMapZoom(map.getZoom()));
+    setMapZoom(map.getZoom());
     const thematicGroup = L.layerGroup().addTo(map);
     const parcelGroup = L.layerGroup().addTo(map);
     const drawGroup = L.layerGroup().addTo(map);
-    const pinMarker = L.marker([lat, lon]).addTo(map);
+    const pinMarker = L.marker([lat, lon]);
+
+    const locateControl = new LocateControl({
+      position: 'topleft',
+      setView: 'once',
+      flyTo: false,
+      keepCurrentZoomLevel: false,
+      initialZoomLevel: 16,
+      drawCircle: true,
+      drawMarker: false,
+      showPopup: false,
+      locateOptions: {
+        enableHighAccuracy: true,
+        maximumAge: 15000,
+        timeout: 12000,
+      },
+      strings: {
+        title: tr(languageRef.current, 'Usar mi ubicación', 'Use my location'),
+      },
+      onLocationError: () => {
+        setLocateError(
+          tr(
+            languageRef.current,
+            'No pudimos acceder a tu ubicación GPS. Puedes tocar el mapa o dibujar tu parcela.',
+            'Could not access GPS location. You can click the map or draw your field.',
+          ),
+        );
+      },
+    }).addTo(map);
+
+    map.on('locationfound', (e: L.LocationEvent) => {
+      const locLat = Number(e.latlng.lat.toFixed(5));
+      const locLon = Number(e.latlng.lng.toFixed(5));
+      const accuracyM = Math.round(e.accuracy || 0);
+      setLocateError(null);
+      setLocatedPoint({ lat: locLat, lon: locLon, accuracyM });
+      pinMarker.setLatLng([locLat, locLon]);
+      map.setView([locLat, locLon], Math.max(map.getZoom(), 16));
+      onSelectRef.current(locLat, locLon);
+    });
+
+    map.on('locationerror', () => {
+      setLocateError(
+        tr(
+          languageRef.current,
+          'Ubicación no disponible o permiso denegado.',
+          'Location unavailable or permission denied.',
+        ),
+      );
+    });
 
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (isDrawingRef.current) {
@@ -208,10 +279,12 @@ export function ParcelMap({
       }
       const nextLat = Number(e.latlng.lat.toFixed(4));
       const nextLon = Number(e.latlng.lng.toFixed(4));
+      setLocatedPoint(null);
       onSelectRef.current(nextLat, nextLon);
     });
 
     mapRef.current = map;
+    locateControlRef.current = locateControl;
     pinMarkerRef.current = pinMarker;
     parcelGroupRef.current = parcelGroup;
     thematicGroupRef.current = thematicGroup;
@@ -229,14 +302,20 @@ export function ParcelMap({
       water: gibsWater,
     };
 
+    const resizeObserver = new ResizeObserver(() => map.invalidateSize());
+    resizeObserver.observe(containerRef.current);
     const resizeTimer = window.setTimeout(() => {
       map.invalidateSize();
     }, 80);
 
     return () => {
+      resizeObserver.disconnect();
       window.clearTimeout(resizeTimer);
+      rememberView();
+      locateControl.stop();
       map.remove();
       mapRef.current = null;
+      locateControlRef.current = null;
       pinMarkerRef.current = null;
       parcelGroupRef.current = null;
       thematicGroupRef.current = null;
@@ -247,17 +326,13 @@ export function ParcelMap({
   }, []);
 
   useEffect(() => {
-    if (controlsOverlayRef.current) {
-      L.DomEvent.disableClickPropagation(controlsOverlayRef.current);
-      L.DomEvent.disableScrollPropagation(controlsOverlayRef.current);
-    }
-    if (legendOverlayRef.current) {
-      L.DomEvent.disableClickPropagation(legendOverlayRef.current);
-      L.DomEvent.disableScrollPropagation(legendOverlayRef.current);
-    }
     if (drawOverlayRef.current) {
       L.DomEvent.disableClickPropagation(drawOverlayRef.current);
       L.DomEvent.disableScrollPropagation(drawOverlayRef.current);
+    }
+    if (locateOverlayRef.current) {
+      L.DomEvent.disableClickPropagation(locateOverlayRef.current);
+      L.DomEvent.disableScrollPropagation(locateOverlayRef.current);
     }
   });
 
@@ -310,14 +385,15 @@ export function ParcelMap({
   }, [isDrawing]);
 
   function startDrawingPolygon() {
+    locateControlRef.current?.stop();
     setIsDrawing(true);
     setDraftVertices([]);
-    setDrawName(tr(language, `Parcela ${parcels.length + 1}`, `Field ${parcels.length + 1}`));
-    setDrawCrop(focusedParcel?.current_crop ?? 'potato_continuous');
+    setLocatedPoint(null);
+    setLocateError(null);
     setControlsOpen(false);
     setBaseMap('satellite');
     const map = mapRef.current;
-    if (map) {
+    if (map && hasSelection) {
       map.setView([lat, lon], Math.max(map.getZoom(), 15));
     }
   }
@@ -327,26 +403,33 @@ export function ParcelMap({
     setDraftVertices([]);
   }
 
-  async function handleSaveDrawn(mode: 'create' | 'update') {
-    if (draftVertices.length < 3 || savingPolygon) return;
-    setSavingPolygon(true);
-    try {
-      const areaHa = computePolygonAreaHa(draftVertices);
-      const [cLat, cLon] = computePolygonCentroid(draftVertices);
-      await onSaveDrawnParcel?.(
-        draftVertices,
-        areaHa,
-        cLat,
-        cLon,
-        mode,
-        drawName.trim() || undefined,
-        drawCrop,
-      );
-      setIsDrawing(false);
-      setDraftVertices([]);
-    } finally {
-      setSavingPolygon(false);
+  function handleContinueDrawn() {
+    if (draftVertices.length < 3) return;
+    const areaHa = computePolygonAreaHa(draftVertices);
+    const [cLat, cLon] = computePolygonCentroid(draftVertices);
+    onPolygonComplete?.(draftVertices, areaHa, cLat, cLon, false);
+    setIsDrawing(false);
+    setDraftVertices([]);
+  }
+
+  function triggerGeolocation() {
+    if (isDrawing) {
+      cancelDrawingPolygon();
     }
+    setLocateError(null);
+    if (locateControlRef.current) {
+      locateControlRef.current.start();
+    } else if (mapRef.current) {
+      mapRef.current.locate({ setView: true, maxZoom: 16, enableHighAccuracy: true });
+    }
+  }
+
+  function handleUseLocatedPoint() {
+    if (!locatedPoint) return;
+    const provisionalPoly = buildProvisionalSquarePolygon(locatedPoint.lat, locatedPoint.lon, 1.0);
+    onPolygonComplete?.(provisionalPoly, 1.0, locatedPoint.lat, locatedPoint.lon, true);
+    locateControlRef.current?.stop();
+    setLocatedPoint(null);
   }
 
   useEffect(() => {
@@ -355,6 +438,13 @@ export function ParcelMap({
       startDrawingPolygon();
     }
   }, [externalDrawTrigger]);
+
+  useEffect(() => {
+    if (externalLocateTrigger > 0 && externalLocateTrigger !== lastLocateTriggerRef.current) {
+      lastLocateTriggerRef.current = externalLocateTrigger;
+      triggerGeolocation();
+    }
+  }, [externalLocateTrigger]);
 
   useEffect(() => {
     const group = drawGroupRef.current;
@@ -407,10 +497,11 @@ export function ParcelMap({
       const areaHa = p.area_ha ?? computePolygonAreaHa(polyVerts);
 
       const poly = L.polygon(polyVerts, {
-        color: isFocused ? '#14532d' : '#1b4332',
-        weight: isFocused ? 2.5 : 1.5,
-        fillColor: isFocused ? '#22c55e' : '#86efac',
-        fillOpacity: isFocused ? 0.28 : 0.14,
+        color: isFocused ? '#a3e635' : '#fafafa',
+        opacity: isFocused ? 1 : 0.6,
+        weight: isFocused ? 2 : 1,
+        fillColor: '#a3e635',
+        fillOpacity: isFocused ? 0.05 : 0,
         dashArray: p.polygon && p.polygon.length >= 3 ? undefined : '5 4',
         interactive: !isDrawing,
       });
@@ -425,24 +516,23 @@ export function ParcelMap({
       });
       poly.addTo(group);
 
-      const circle = L.circleMarker([p.lat, p.lon], {
-        radius: isFocused ? 8 : 6,
-        color: isFocused ? '#143326' : '#1b4332',
-        weight: isFocused ? 3 : 2,
-        fillColor: isFocused ? '#1b4332' : '#dcfce7',
-        fillOpacity: isFocused ? 0.95 : 0.9,
+      const marker = L.marker([p.lat, p.lon], {
+        icon: parcelMarkerIcon(isFocused),
+        title: p.name,
+        alt: p.name,
+        keyboard: !isDrawing,
         interactive: !isDrawing,
+        zIndexOffset: isFocused ? 100 : 0,
       });
-      circle.bindTooltip(`${p.name} · ${areaHa} ha`, {
-        direction: 'top',
-        offset: [0, -8],
-      });
-      circle.on('click', (e: L.LeafletMouseEvent) => {
+      const label = document.createElement('span');
+      label.textContent = `${p.name} · ${areaHa} ha`;
+      marker.bindTooltip(label, { direction: 'top' });
+      marker.on('click', (e: L.LeafletMouseEvent) => {
         if (isDrawingRef.current) return;
         L.DomEvent.stopPropagation(e);
         onSelectParcelRef.current?.(p.id);
       });
-      circle.addTo(group);
+      marker.addTo(group);
     });
 
     if (pendingPolygon && pendingPolygon.length >= 3) {
@@ -462,10 +552,14 @@ export function ParcelMap({
     const marker = pinMarkerRef.current;
     if (!map || !marker) return;
     marker.setLatLng([lat, lon]);
-    if (focusZoom && !isDrawingRef.current) {
-      map.setView([lat, lon], Math.max(map.getZoom(), 14));
+    if (hasSelection && focusZoom > cameraState.current.consumedFocus && !isDrawingRef.current) {
+      cameraState.current.consumedFocus = focusZoom;
+      const target: [number, number] = [lat, lon];
+      const zoom = Math.max(map.getZoom(), 14);
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) map.setView(target, zoom);
+      else map.flyTo(target, zoom, { duration: 2 });
     }
-  }, [lat, lon, focusZoom]);
+  }, [lat, lon, hasSelection, focusZoom, cameraState]);
 
   const filterOptions: FilterOptionConfig[] = [
     {
@@ -505,8 +599,8 @@ export function ParcelMap({
       color: '#0d9488',
       hint: tr(
         language,
-        'SMAP L4: cuánta agua retiene la tierra en zona de raíces (0–100 cm) según radar NASA.',
-        'SMAP L4: root-zone water retention (0–100 cm) estimated by NASA radar.',
+        'SMAP L4: humedad en la zona de raíces (0–100 cm) de un modelo NASA que asimila el radiómetro SMAP.',
+        'SMAP L4: root-zone (0–100 cm) moisture from a NASA model assimilating the SMAP radiometer.',
       ),
       scale: {
         gradient: 'linear-gradient(90deg, #fef3c7 0%, #99f6e4 45%, #0d9488 75%, #115e59 100%)',
@@ -584,7 +678,6 @@ export function ParcelMap({
   ];
 
   const activeConfig = filterOptions.find((opt) => opt.key === activeFilter) ?? filterOptions[0];
-  const ActiveFilterIcon = activeConfig.icon;
 
   const fieldReadout = (() => {
     if (!diagnosis || activeFilter === 'none') return null;
@@ -621,8 +714,8 @@ export function ParcelMap({
         const balText = bal > 0 ? `+${bal}` : `${bal}`;
         return tr(
           language,
-          `Balance hídrico: ${balText} mm · ET: ${diagnosis.annual_et_mm} mm`,
-          `Water balance: ${balText} mm · ET: ${diagnosis.annual_et_mm} mm`,
+          `Balance hídrico: ${balText} mm · ET₀: ${diagnosis.annual_et_mm} mm`,
+          `Water balance: ${balText} mm · ET₀: ${diagnosis.annual_et_mm} mm`,
         );
       }
       default:
@@ -635,7 +728,7 @@ export function ParcelMap({
     if (!group) return;
     group.clearLayers();
 
-    if (!showHalo || activeFilter === 'none') return;
+    if (!hasSelection || activeFilter === 'none') return;
 
     const ring = L.circle([lat, lon], {
       radius: 9000,
@@ -656,90 +749,99 @@ export function ParcelMap({
     }
 
     ring.addTo(group);
-  }, [lat, lon, activeFilter, activeConfig.color, showHalo, fieldReadout]);
-
-  const isCustomPin =
-    !focusedParcel ||
-    Math.abs(focusedParcel.lat - lat) > 0.0005 ||
-    Math.abs(focusedParcel.lon - lon) > 0.0005;
+  }, [lat, lon, hasSelection, activeFilter, activeConfig.color, fieldReadout]);
 
   const stopMapPropagation = (e: React.SyntheticEvent) => {
     e.stopPropagation();
   };
 
   const selectClassName =
-    'h-8 w-full cursor-pointer rounded-md border border-[#d6dad3] bg-white px-2 text-xs font-medium text-[#111813] focus:border-[#1b4332] focus:outline-none focus:ring-2 focus:ring-[#1b4332]/15';
+    'h-8 w-full cursor-pointer rounded-md border border-border bg-surface px-2 text-xs font-medium text-fg focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/15';
 
   return (
     <section
       aria-label={tr(language, 'Mapa satelital de la parcela', 'Satellite parcel map')}
-      className="flex h-full flex-col justify-between rounded-xl border border-[#e3e6e1] bg-white p-4 sm:p-5"
+      className="map-workspace flex h-full min-h-0 flex-col justify-between bg-surface-3"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-bold text-[#111813] sm:text-lg">
-            {tr(
-              language,
-              'Mapa Satelital de la Parcela (NASA GIBS + SRTM)',
-              'Parcel Satellite Map (NASA GIBS + SRTM)',
-            )}
-          </h2>
-          <p className="mt-0.5 text-xs text-[#475569]">
-            {focusedParcel && !isCustomPin
-              ? `${tr(language, 'Parcela:', 'Field:')} ${focusedParcel.name}`
-              : tr(
-                  language,
-                  'Pin personalizado — haz clic en "Crear parcela" para guardarlo.',
-                  'Custom pin — click "Create field" to save it.',
-                )}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-md border border-[#e3e6e1] bg-[#fafaf8] px-2.5 py-1 font-mono text-xs font-medium text-[#111813] tabular-nums">
-            {lat.toFixed(4)}, {lon.toFixed(4)}
-          </span>
-
-          {diagnosis?.terrain.live_terrain_data && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-[#e3e6e1] bg-[#fafaf8] px-2.5 py-1 font-mono text-xs text-[#111813] tabular-nums">
-              <Mountain className="h-3.5 w-3.5 text-[#1b4332]" />
-              {diagnosis.terrain.elevation_m} m · {diagnosis.terrain.slope_pct}%
-            </span>
-          )}
-
-          {onSaveDrawnParcel && (
-            <Button
-              type="button"
-              size="sm"
-              variant={isDrawing ? 'default' : 'outline'}
-              onClick={() => (isDrawing ? cancelDrawingPolygon() : startDrawingPolygon())}
-            >
-              <PenTool className="h-3.5 w-3.5" />
-              <span>
-                {isDrawing
-                  ? tr(language, 'Dibujando...', 'Drawing...')
-                  : tr(language, 'Dibujar linderos', 'Draw boundary')}
-              </span>
-            </Button>
-          )}
-
-          {onStartNewParcelAtCoords && (
-            <Button
-              type="button"
-              size="sm"
-              variant={isCustomPin ? 'default' : 'outline'}
-              onClick={onStartNewParcelAtCoords}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{tr(language, 'Crear parcela', 'Create field')}</span>
-            </Button>
-          )}
-        </div>
-      </div>
+      {locateError && (
+        <p className="mt-2 rounded-lg border border-warn/30 bg-warn-soft px-3 py-1.5 text-xs text-warn" role="status">
+          {locateError}
+        </p>
+      )}
 
       {/* Map canvas with in-map floating Layer/Filter selector, Polygon Draw bar & explicit date legend */}
       <div className="map-shell mt-3 flex-1">
         <div id="map" ref={containerRef} />
+        <div className="map-compact-controls absolute right-3 top-3 z-[1002] flex max-w-[calc(100%-64px)] items-start gap-2" onClick={stopMapPropagation} onMouseDown={stopMapPropagation} onDoubleClick={stopMapPropagation}>
+          {!isDrawing && <button type="button" onClick={startDrawingPolygon} className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-fg"><PenTool className="h-3.5 w-3.5"/>{tr(language,'Crear parcela','Create field')}</button>}
+          <div className="w-56 rounded-md bg-surface text-fg shadow-sm">
+            <button type="button" aria-expanded={controlsOpen} onClick={()=>setControlsOpen(v=>!v)} className="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold"><span className="flex items-center gap-1.5"><Layers className="h-3.5 w-3.5"/>{tr(language,'Capas y filtros','Layers & filters')}</span>{controlsOpen ? '−' : '+'}</button>
+            {controlsOpen && <div className="space-y-2 border-t border-border p-2 text-xs">
+              <label className="block">{tr(language,'Mapa base','Basemap')}<select value={baseMap} onChange={e=>setBaseMap(e.target.value as BaseMapKey)} className={selectClassName}><option value="osm">OpenStreetMap</option><option value="satellite">{tr(language,'Satélite','Satellite')}</option><option value="topo">{tr(language,'Relieve','Terrain')}</option></select></label>
+              <label className="block">NASA GIBS<select value={activeFilter} onChange={e=>setActiveFilter(e.target.value as NasaFilterKey)} className={selectClassName}>{filterOptions.map(opt=><option key={opt.key} value={opt.key}>{opt.shortLabel}</option>)}</select></label>
+              {activeFilter !== 'none' && <><label className="block">{tr(language,'Fecha de imagen','Image date')}<select value={mosaicDate} onChange={e=>setMosaicDate(e.target.value as GibsMosaicDate)} className={selectClassName}>{['2026-07-01','2026-02-15','2025-07-01'].map(d=><option key={d}>{d}</option>)}</select></label><label className="flex items-center gap-2">{tr(language,'Opacidad','Opacity')}<input aria-label={tr(language,'Opacidad','Opacity')} type="range" min="0" max="1" step="0.05" value={layerOpacity} onChange={e=>setLayerOpacity(Number(e.target.value))} className="min-w-0 flex-1 accent-green-700"/></label></>}
+            </div>}
+          </div>
+        </div>
+        {!isDrawing && pendingPolygon && <div className="map-draft-readout absolute bottom-8 left-3 z-[1001] rounded bg-surface px-3 py-2 text-xs text-fg">{tr(language,'Parcela dibujada','Drawn field')} · {computePolygonAreaHa(pendingPolygon).toFixed(2)} ha <span className="text-muted">· {tr(language,'Borrador sin guardar','Unsaved draft')}</span></div>}
+
+
+        {activeFilter !== 'none' && mapZoom > (overlayLayersRef.current?.[activeFilter].options.maxZoom ?? Infinity) && <div role="status" className="map-layer-warning absolute bottom-8 right-3 z-[1002] max-w-[260px] rounded-md bg-surface px-3 py-2 text-xs text-fg shadow-sm">{tr(language, 'Aleja el mapa para ver esta capa (~10 km/píxel)', 'Zoom out to see this layer (~10 km/pixel)')}</div>}
+        {/* Geolocation confirmation card */}
+        {locatedPoint && !isDrawing && (
+          <div
+            ref={locateOverlayRef}
+            onClick={stopMapPropagation}
+            onMouseDown={stopMapPropagation}
+            onDoubleClick={stopMapPropagation}
+            className="absolute left-12 right-2.5 top-2.5 z-[1001] max-w-[460px] rounded-lg border border-primary/25 bg-surface/95 p-3 shadow-md backdrop-blur-xs space-y-2"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-fg">
+                  {tr(language, 'Ubicación detectada', 'Location detected')} ({locatedPoint.lat.toFixed(4)},{' '}
+                  {locatedPoint.lon.toFixed(4)})
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted">
+                  {tr(
+                    language,
+                    `Precisión aprox. ±${locatedPoint.accuracyM} m · Genera una parcela provisional de ~1 ha editable.`,
+                    `Approx. accuracy ±${locatedPoint.accuracyM} m · Creates an editable ~1 ha provisional plot.`,
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label={tr(language, 'Cerrar aviso de ubicación', 'Dismiss location')}
+                onClick={() => {
+                  locateControlRef.current?.stop();
+                  setLocatedPoint(null);
+                }}
+                className="rounded p-1 text-muted hover:bg-surface-2 hover:text-fg cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleUseLocatedPoint}
+                className="inline-flex items-center gap-1 rounded bg-primary px-2.5 py-1.5 text-xs font-bold text-primary-fg hover:bg-primary-hover cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{tr(language, 'Usar esta ubicación (~1 ha)', 'Use this location (~1 ha)')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={startDrawingPolygon}
+                className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-fg hover:bg-surface-2 cursor-pointer"
+              >
+                <PenTool className="h-3.5 w-3.5" />
+                <span>{tr(language, 'Dibujar linderos aquí', 'Draw boundary here')}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* In-map top-left drawing bar when tracing parcel boundaries */}
         {isDrawing && (
@@ -748,18 +850,18 @@ export function ParcelMap({
             onClick={stopMapPropagation}
             onMouseDown={stopMapPropagation}
             onDoubleClick={stopMapPropagation}
-            className="absolute left-12 top-2.5 right-2.5 z-[1001] max-w-[540px] rounded-lg border border-[#fde68a] bg-white/95 p-2.5 shadow-md backdrop-blur-xs space-y-2"
+            className="map-drawing-controls absolute left-12 top-2.5 right-2.5 z-[1001] max-w-[540px] rounded-lg border border-warn/30 bg-surface/95 p-2.5 shadow-md backdrop-blur-xs space-y-2"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#111813]">
-                <PenTool className="h-3.5 w-3.5 text-[#b45309]" />
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-fg">
+                <PenTool className="h-3.5 w-3.5 text-warn" />
                 {tr(
                   language,
-                  'Toca las esquinas de tu parcela en el satélite',
-                  'Click your field corners on satellite view',
+                  'Toca las esquinas de tu parcela',
+                  'Click the corners of your field',
                 )}
               </span>
-              <span className="rounded bg-[#fffbeb] px-2 py-0.5 font-mono text-xs font-semibold text-[#92400e] tabular-nums">
+              <span className="rounded bg-warn-soft px-2 py-0.5 font-mono text-xs font-semibold text-warn tabular-nums">
                 {draftVertices.length} pts ·{' '}
                 {draftVertices.length >= 3
                   ? `${computePolygonAreaHa(draftVertices).toFixed(2)} ha`
@@ -768,284 +870,52 @@ export function ParcelMap({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              <input
-                id="draw-parcel-name"
-                type="text"
-                maxLength={80}
-                value={drawName}
-                onChange={(e) => setDrawName(e.target.value)}
-                placeholder={tr(language, 'Nombre de la parcela', 'Field name')}
-                className="h-8 rounded-md border border-[#d6dad3] bg-white px-2.5 text-xs font-medium text-[#111813] focus:border-[#1b4332] focus:outline-none focus:ring-2 focus:ring-[#1b4332]/15"
-              />
-              <select
-                id="draw-parcel-crop"
-                value={drawCrop}
-                onChange={(e) => setDrawCrop(e.target.value as CropKey)}
-                aria-label={tr(language, 'Cultivo inicial', 'Current crop')}
-                className={selectClassName}
-              >
-                <option value="potato_continuous">{tr(language, 'Cultivo: Papa', 'Crop: Potato')}</option>
-                <option value="maize_continuous">{tr(language, 'Cultivo: Maíz', 'Crop: Maize')}</option>
-                <option value="rice_continuous">{tr(language, 'Cultivo: Arroz', 'Crop: Rice')}</option>
-                <option value="wheat_continuous">{tr(language, 'Cultivo: Trigo / cereal', 'Crop: Wheat')}</option>
-                <option value="mixed_vegetables">{tr(language, 'Cultivo: Hortalizas', 'Crop: Vegetables')}</option>
-              </select>
-            </div>
-
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                disabled={draftVertices.length === 0 || savingPolygon}
+                disabled={draftVertices.length === 0}
                 onClick={() => setDraftVertices((prev) => prev.slice(0, -1))}
-                className="inline-flex items-center gap-1 rounded border border-[#e3e6e1] bg-white px-2 py-1 text-xs font-semibold text-[#111813] hover:bg-[#fafaf8] disabled:opacity-40 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-xs font-semibold text-fg hover:bg-surface-2 disabled:opacity-40 cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
                 {tr(language, 'Deshacer', 'Undo')}
               </button>
               <button
                 type="button"
-                disabled={draftVertices.length === 0 || savingPolygon}
+                disabled={draftVertices.length === 0}
                 onClick={() => setDraftVertices([])}
-                className="inline-flex items-center gap-1 rounded border border-[#e3e6e1] bg-white px-2 py-1 text-xs font-semibold text-[#111813] hover:bg-[#fafaf8] disabled:opacity-40 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-xs font-semibold text-fg hover:bg-surface-2 disabled:opacity-40 cursor-pointer"
               >
                 <Trash2 className="h-3 w-3" />
                 {tr(language, 'Limpiar', 'Clear')}
               </button>
               <button
                 type="button"
-                disabled={savingPolygon}
                 onClick={cancelDrawingPolygon}
-                className="inline-flex items-center gap-1 rounded border border-[#e3e6e1] bg-white px-2 py-1 text-xs font-semibold text-[#475569] hover:bg-[#fee2e2] hover:text-[#991b1b] disabled:opacity-40 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-xs font-semibold text-muted hover:bg-danger-soft hover:text-danger cursor-pointer"
               >
                 <X className="h-3 w-3" />
                 {tr(language, 'Cancelar', 'Cancel')}
               </button>
 
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                {focusedParcel && (
-                  <button
-                    type="button"
-                    disabled={draftVertices.length < 3 || savingPolygon}
-                    onClick={() => void handleSaveDrawn('update')}
-                    className="inline-flex items-center gap-1 rounded border border-[#1b4332] bg-white px-2.5 py-1 text-xs font-bold text-[#1b4332] hover:bg-[#e6f4ea] disabled:opacity-40 cursor-pointer"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    <span className="max-w-[140px] truncate">
-                      {tr(language, `Actualizar "${focusedParcel.name}"`, `Update "${focusedParcel.name}"`)}
-                    </span>
-                  </button>
-                )}
-
                 <button
                   type="button"
-                  disabled={draftVertices.length < 3 || savingPolygon}
-                  onClick={() => void handleSaveDrawn('create')}
-                  className="inline-flex items-center gap-1 rounded bg-[#1b4332] px-2.5 py-1 text-xs font-bold text-white hover:bg-[#143326] disabled:opacity-40 cursor-pointer"
+                  disabled={draftVertices.length < 3}
+                  onClick={handleContinueDrawn}
+                  className="inline-flex items-center gap-1 rounded bg-primary px-3 py-1 text-xs font-bold text-primary-fg hover:bg-primary-hover disabled:opacity-40 cursor-pointer"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  {savingPolygon
-                    ? tr(language, 'Guardando...', 'Saving...')
-                    : tr(
-                        language,
-                        `Guardar nueva parcela (${draftVertices.length >= 3 ? computePolygonAreaHa(draftVertices).toFixed(2) : '0.00'} ha)`,
-                        `Save new field (${draftVertices.length >= 3 ? computePolygonAreaHa(draftVertices).toFixed(2) : '0.00'} ha)`,
-                      )}
+                  {tr(
+                    language,
+                    `Terminar (${draftVertices.length >= 3 ? computePolygonAreaHa(draftVertices).toFixed(2) : '0.00'} ha)`,
+                    `Finish (${draftVertices.length >= 3 ? computePolygonAreaHa(draftVertices).toFixed(2) : '0.00'} ha)`,
+                  )}
                 </button>
               </div>
             </div>
           </div>
         )}
-
-        {/* In-map top-right collapsible control box */}
-        <div
-          ref={controlsOverlayRef}
-          onClick={stopMapPropagation}
-          onMouseDown={stopMapPropagation}
-          onDoubleClick={stopMapPropagation}
-          className={`absolute right-2.5 top-2.5 z-[1000] rounded-lg border border-[#d6dad3] bg-white/95 shadow-md backdrop-blur-xs ${
-            controlsOpen ? 'w-[236px] sm:w-[258px]' : 'w-auto max-w-[calc(100%-20px)]'
-          }`}
-        >
-          <button
-            type="button"
-            aria-expanded={controlsOpen}
-            onClick={() => setControlsOpen((prev) => !prev)}
-            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-[#111813] hover:bg-[#fafaf8]"
-          >
-            <span className="flex min-w-0 items-center gap-1.5">
-              <Layers className="h-3.5 w-3.5 shrink-0 text-[#1b4332]" />
-              <span className="truncate">
-                {controlsOpen
-                  ? tr(language, 'Capas y fecha NASA GIBS', 'NASA GIBS layers & date')
-                  : activeFilter === 'none'
-                    ? tr(language, 'Capas y filtros NASA', 'NASA layers & filters')
-                    : `${activeConfig.shortLabel} · ${mosaicDate}`}
-              </span>
-            </span>
-            {controlsOpen ? (
-              <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#526056]" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#526056]" />
-            )}
-          </button>
-
-          {controlsOpen && (
-            <div className="space-y-2 border-t border-[#e3e6e1] px-3 pb-3 pt-2">
-              <div>
-                <label
-                  htmlFor="basemap-select"
-                  className="mb-1 block text-xs font-semibold text-[#334155]"
-                >
-                  {tr(language, 'Mapa base', 'Base map')}
-                </label>
-                <select
-                  id="basemap-select"
-                  value={baseMap}
-                  onChange={(e) => setBaseMap(e.target.value as BaseMapKey)}
-                  className={selectClassName}
-                >
-                  <option value="osm">{tr(language, 'Callejero (OpenStreetMap)', 'Street map (OSM)')}</option>
-                  <option value="satellite">{tr(language, 'Satélite óptico (Esri HD)', 'Optical satellite (Esri)')}</option>
-                  <option value="topo">{tr(language, 'Relieve topográfico', 'Topographic relief')}</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="nasa-filter-select"
-                  className="mb-1 block text-xs font-semibold text-[#334155]"
-                >
-                  {tr(language, 'Capa satelital NASA GIBS', 'NASA GIBS satellite layer')}
-                </label>
-                <select
-                  id="nasa-filter-select"
-                  value={activeFilter}
-                  onChange={(e) => setActiveFilter(e.target.value as NasaFilterKey)}
-                  className={selectClassName}
-                >
-                  {filterOptions.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="gibs-date-select"
-                  className="mb-1 block text-xs font-semibold text-[#334155]"
-                >
-                  {tr(language, 'Fecha de imagen GIBS', 'GIBS mosaic date')}
-                </label>
-                <select
-                  id="gibs-date-select"
-                  value={mosaicDate}
-                  disabled={activeFilter === 'none'}
-                  onChange={(e) => setMosaicDate(e.target.value as GibsMosaicDate)}
-                  className={`${selectClassName} disabled:cursor-not-allowed disabled:opacity-50`}
-                >
-                  <option value="2026-07-01">
-                    {tr(language, '2026-07-01 · Estiaje 2026 (reciente)', '2026-07-01 · Dry season 2026')}
-                  </option>
-                  <option value="2026-02-15">
-                    {tr(language, '2026-02-15 · Lluvias 2026', '2026-02-15 · Rainy season 2026')}
-                  </option>
-                  <option value="2025-07-01">
-                    {tr(language, '2025-07-01 · Referencia 2025', '2025-07-01 · Reference 2025')}
-                  </option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                <div>
-                  <label
-                    htmlFor="layer-opacity-select"
-                    className="mb-1 block text-xs font-semibold text-[#334155]"
-                  >
-                    {tr(language, 'Opacidad', 'Opacity')}
-                  </label>
-                  <select
-                    id="layer-opacity-select"
-                    value={String(layerOpacity)}
-                    disabled={activeFilter === 'none'}
-                    onChange={(e) => setLayerOpacity(Number(e.target.value))}
-                    className={`${selectClassName} h-8 disabled:cursor-not-allowed disabled:opacity-50`}
-                  >
-                    <option value="0.45">45%</option>
-                    <option value="0.7">70%</option>
-                    <option value="0.9">90%</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-col justify-end">
-                  <button
-                    type="button"
-                    aria-pressed={showHalo}
-                    disabled={activeFilter === 'none'}
-                    onClick={() => setShowHalo((prev) => !prev)}
-                    className={`inline-flex h-8 w-full items-center justify-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
-                      showHalo && activeFilter !== 'none'
-                        ? 'border-[#1b4332] bg-[#1b4332] text-white'
-                        : 'border-[#d6dad3] bg-white text-[#111813] hover:bg-[#e6f4ea]'
-                    }`}
-                  >
-                    <CircleDot className="h-3.5 w-3.5 shrink-0" />
-                    <span>{tr(language, 'Halo', 'Halo')}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* In-map bottom-left readout & chromatic legend with explicit GIBS image date */}
-        <div
-          ref={legendOverlayRef}
-          onClick={stopMapPropagation}
-          onMouseDown={stopMapPropagation}
-          onDoubleClick={stopMapPropagation}
-          className={`absolute bottom-6 left-2.5 z-[1000] max-w-[calc(100%-20px)] rounded-lg border border-[#d6dad3] bg-white/95 shadow-md backdrop-blur-xs sm:bottom-3 ${
-            activeFilter === 'none' ? 'px-2.5 py-1.5' : 'px-3 py-2 sm:max-w-[340px]'
-          }`}
-        >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#111813]">
-              <ActiveFilterIcon className="h-3.5 w-3.5 text-[#1b4332]" />
-              <span>{activeConfig.shortLabel}</span>
-            </span>
-            {activeFilter !== 'none' && (
-              <span className="rounded bg-[#fafaf8] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#334155]">
-                {tr(language, 'Mosaico:', 'Mosaic:')} {mosaicDate}
-              </span>
-            )}
-            {fieldReadout && (
-              <span className="rounded bg-[#e6f4ea] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#1b4332] tabular-nums">
-                {fieldReadout}
-              </span>
-            )}
-          </div>
-
-          {activeFilter !== 'none' && (
-            <p className="mt-1 text-xs leading-snug text-[#475569]">{activeConfig.hint}</p>
-          )}
-
-          {activeConfig.scale && (
-            <div className="mt-2">
-              <div className="flex items-center justify-between font-mono text-[11px] font-semibold text-[#111813]">
-                <span>{activeConfig.scale.labels[0]}</span>
-                <span>{activeConfig.scale.labels[1]}</span>
-                <span>{activeConfig.scale.labels[2]}</span>
-              </div>
-              <div
-                className="mt-1 h-2 w-full rounded-full border border-[#d6dad3]"
-                style={{ background: activeConfig.scale.gradient }}
-                aria-label={`${activeConfig.scale.unit} scale`}
-              />
-            </div>
-          )}
-        </div>
       </div>
     </section>
   );

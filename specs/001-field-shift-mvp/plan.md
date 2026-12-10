@@ -7,15 +7,16 @@ Se adopta una **arquitectura híbrida desacoplada en 3 capas**:
 1. **Motor Geo-Agro NASA (`backend/`, Python + FastAPI):**
    - Responsable de la ingesta de datos climáticos/satelitales, cálculo de indicadores agroclimáticos, comparación de ≥ 3 estrategias de rotación y simulación de escenarios.
    - Expone contrato OpenAPI (`/openapi.json`) consumible tanto por el frontend web como por **Kusi Kusi** (Rust).
-2. **Interfaz Web de Mapa y Comparador (`backend/app/static/index.html` para el MVP rápido):**
-   - Mapa interactivo **Leaflet** con capas globales de **NASA GIBS** (MODIS/VIIRS NDVI, GPM precipitación, SMAP humedad) + OpenStreetMap.
-   - Selector de modo **Vista Agricultor / Vista Agrónomo**.
-   - Sliders de escenario climático y calendario visual de 12 meses.
+2. **Interfaz Web Mapa Primero y Gemelo Digital (`frontend/`):**
+   - **Sesión invitado silenciosa (`POST /v1/onboarding/guest`):** Al abrir la aplicación web no se solicita nombre ni teléfono; el frontend realiza un bootstrap (`GET /v1/me` y, si no existe sesión, `POST /v1/onboarding/guest`) creando una identidad local anónima (`"Agricultor local"`) con cookie `HttpOnly` persistente de 30 días (0 parcelas iniciales) y protección CSRF.
+   - **Flujo Mapa Primero (Map-First):** El mapa interactivo **Leaflet** con capas globales de **NASA GIBS** (MODIS/VIIRS NDVI, GPM precipitación, SMAP humedad, LST), OpenStreetMap/Esri y geolocalización OSS (`leaflet.locatecontrol`) aparece como primer bloque principal. Con 0 parcelas se muestran acciones directas (*"Dibuja tu parcela"* y *"Usar mi ubicación"*). Trazar el polígono o confirmar la ubicación (~1 ha editable) envía la geometría al formulario mínimo debajo del mapa (nombre autogenerado, semilla/cultivo, `planting_date` con derivación de `planting_month` y régimen de riego).
+   - **Visor Gemelo Digital 3D (`React Three Fiber + drei`):** Carga diferida en `frontend/src/three/` con el polígono real extruido, capas de suelo SMAP (superficial 0–5 cm y radical 0–100 cm), pendiente SRTM, cultivos instanciados e iluminación/partículas climáticas estacionales, con fallback si WebGL no está disponible.
+   - Selector de modo **Vista Agricultor / Vista Técnica**, simulador móvil de **Kusi Kusi** y escenarios climáticos.
 3. **Integración con Kusi Kusi (`/home/blink/kusi-kusi`):**
-   - Kusi Kusi es dueño del registro, la identidad verificada, los canales y la respuesta de IA. Field Shift expone hechos y estrategias orientativas en `/v1/kusi/capability`; no autentica al agricultor ni envía mensajes.
+   - Kusi Kusi sigue siendo el propietario del registro real, la identidad verificada por WhatsApp/Telegram, los canales y la respuesta de IA. Field Shift expone hechos y estrategias orientativas en `/v1/kusi/capability`; la sesión invitado local solo aísla parcelas en el navegador y no reemplaza la prueba de identidad de Kusi Kusi.
    - El asistente debe descubrir la capacidad autorizada, consultar los datos estructurados y redactar en lenguaje cotidiano con cifras y fuente. Si faltan datos NASA, comunica la falta de información y pide reintentar. Nunca presenta el índice orientativo como probabilidad ni confirma siembra sin revisión local.
-   - La parcela y prioridades se registran en el formulario móvil de Field Shift tras verificar el WhatsApp mediante Kusi Kusi. El canal solo identifica al usuario si existe un vínculo verificado; una ubicación enviada por chat no crea identidad ni acceso. La actualización desde el canal queda pendiente de autorización y conexión real.
-   - Field Shift guarda perfiles y hasta ocho parcelas por perfil en SQLite local. Una prueba HMAC de Kusi Kusi, basada en el remitente WhatsApp ya verificado, habilita un código de acceso de un solo uso. El navegador lo canjea por una cookie HttpOnly; los cambios y análisis de parcelas usan CSRF y comprueban pertenencia. Falta conectar el emisor real de esa prueba en Kusi Kusi.
+   - Los endpoints `/v1/onboarding/start`, `/v1/onboarding/confirm`, `/v1/onboarding/claim` y `/v1/onboarding/demo` permanecen activos para vinculación real con Kusi Kusi o demos guiadas. Una prueba HMAC de Kusi Kusi, basada en el remitente WhatsApp ya verificado, habilita un código de acceso de un solo uso canjeado por una cookie `HttpOnly` con CSRF.
+   - Field Shift guarda perfiles y hasta veinte parcelas por perfil en SQLite local (incluyendo `polygon_json`, `area_ha`, `planting_date` y `planting_month`). Falta conectar el emisor real de esa prueba en Kusi Kusi.
 
 ## 2. Datasets Globales Utilizados (MVP)
 - **NASA POWER API** (`power.larc.nasa.gov`): Series climatológicas mensuales globales (`T2M`, `T2M_MIN`, `T2M_MAX`, `PRECTOTCORR`, `RH2M`, `ALLSKY_SFC_SW_DWN`).

@@ -1,9 +1,11 @@
-"""7-day rain, storm, and frost alert service (Open-Meteo / ECMWF-GFS)."""
+"""7-day rain, storm, and frost alert service (ECMWF IFS 0.25° forecast, served by Open-Meteo)."""
 
 from __future__ import annotations
 
 import httpx
 from pydantic import BaseModel
+
+from .ttl_cache import async_ttl_cache
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 STORM_WMO_CODES = {95, 96, 99}
@@ -47,6 +49,7 @@ def _wmo_label(code: int) -> str:
     return "Despejado"
 
 
+@async_ttl_cache(ttl_seconds=60 * 60, should_cache=lambda summary: summary.live_forecast)
 async def fetch_weekly_alerts(lat: float, lon: float, timeout_seconds: float = 6.0) -> WeeklyAlertSummary:
     """Fetch 7-day forecast and compute actionable rain/storm/frost alerts for the farmer."""
     try:
@@ -58,6 +61,8 @@ async def fetch_weekly_alerts(lat: float, lon: float, timeout_seconds: float = 6
                     "longitude": round(lon, 4),
                     "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max",
                     "timezone": "auto",
+                    # ECMWF only (allowed source per spec §4); Open-Meteo is just the distributor.
+                    "models": "ecmwf_ifs025",
                 },
             )
             resp.raise_for_status()
@@ -140,7 +145,7 @@ async def fetch_weekly_alerts(lat: float, lon: float, timeout_seconds: float = 6
 
         return WeeklyAlertSummary(
             live_forecast=True,
-            source="Open-Meteo (ECMWF/GFS Pronostico 7 dias)",
+            source="ECMWF IFS 0.25° (pronóstico 7 días, vía Open-Meteo)",
             rain_expected=rain_expected,
             storm_expected=storm_expected,
             frost_expected=frost_expected,

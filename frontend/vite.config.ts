@@ -10,7 +10,17 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'three-vendor': ['three', '@react-three/fiber', '@react-three/drei'],
+        },
+      },
+    },
+  },
   server: {
+    fs: { allow: [path.resolve(__dirname), path.resolve(__dirname, '../backend/app/data/locales'), path.resolve(__dirname, '../data/agronomy')] },
     port: 5173,
     proxy: {
       '/v1': {

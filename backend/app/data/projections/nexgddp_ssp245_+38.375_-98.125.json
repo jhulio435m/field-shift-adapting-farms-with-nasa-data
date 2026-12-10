@@ -1,0 +1,136 @@
+{
+ "source": "NASA NEX-GDDP-CMIP6 (NCCS THREDDS)",
+ "scenario": "SSP2-4.5",
+ "period": "2041–2060",
+ "baseline_period": "1995–2014",
+ "models": [
+  "GFDL-ESM4",
+  "MRI-ESM2-0",
+  "IPSL-CM6A-LR"
+ ],
+ "sampled_years": "5 years per period and model (every 4th year)",
+ "grid_lat": 38.375,
+ "grid_lon": -98.125,
+ "months": [
+  {
+   "month": 1,
+   "d_tmax": 1.35,
+   "d_tmin": 1.94,
+   "precip_ratio": 1.098,
+   "d_tmean_min": 0.14,
+   "d_tmean_max": 3.69,
+   "precip_ratio_min": 0.926,
+   "precip_ratio_max": 1.401
+  },
+  {
+   "month": 2,
+   "d_tmax": 1.05,
+   "d_tmin": 1.68,
+   "precip_ratio": 1.995,
+   "d_tmean_min": 0.78,
+   "d_tmean_max": 2.07,
+   "precip_ratio_min": 1.552,
+   "precip_ratio_max": 2.632
+  },
+  {
+   "month": 3,
+   "d_tmax": -1.21,
+   "d_tmin": 0.92,
+   "precip_ratio": 2.108,
+   "d_tmean_min": -1.32,
+   "d_tmean_max": 0.65,
+   "precip_ratio_min": 1.617,
+   "precip_ratio_max": 2.39
+  },
+  {
+   "month": 4,
+   "d_tmax": 0.91,
+   "d_tmin": 1.73,
+   "precip_ratio": 1.294,
+   "d_tmean_min": 0.67,
+   "d_tmean_max": 1.99,
+   "precip_ratio_min": 1.022,
+   "precip_ratio_max": 1.73
+  },
+  {
+   "month": 5,
+   "d_tmax": 0.92,
+   "d_tmin": 1.43,
+   "precip_ratio": 1.272,
+   "d_tmean_min": 0.49,
+   "d_tmean_max": 1.55,
+   "precip_ratio_min": 1.077,
+   "precip_ratio_max": 1.399
+  },
+  {
+   "month": 6,
+   "d_tmax": 1.9,
+   "d_tmin": 2.28,
+   "precip_ratio": 1.155,
+   "d_tmean_min": 1.78,
+   "d_tmean_max": 2.68,
+   "precip_ratio_min": 0.862,
+   "precip_ratio_max": 1.402
+  },
+  {
+   "month": 7,
+   "d_tmax": 0.97,
+   "d_tmin": 1.26,
+   "precip_ratio": 1.02,
+   "d_tmean_min": 0.26,
+   "d_tmean_max": 2.26,
+   "precip_ratio_min": 0.867,
+   "precip_ratio_max": 1.188
+  },
+  {
+   "month": 8,
+   "d_tmax": 1.97,
+   "d_tmin": 2.1,
+   "precip_ratio": 1.195,
+   "d_tmean_min": 1.2,
+   "d_tmean_max": 3.01,
+   "precip_ratio_min": 0.84,
+   "precip_ratio_max": 1.553
+  },
+  {
+   "month": 9,
+   "d_tmax": 1.1,
+   "d_tmin": 1.92,
+   "precip_ratio": 1.634,
+   "d_tmean_min": -1.5,
+   "d_tmean_max": 3.13,
+   "precip_ratio_min": 0.775,
+   "precip_ratio_max": 2.719
+  },
+  {
+   "month": 10,
+   "d_tmax": 2.51,
+   "d_tmin": 3.05,
+   "precip_ratio": 1.285,
+   "d_tmean_min": 2.19,
+   "d_tmean_max": 3.29,
+   "precip_ratio_min": 0.856,
+   "precip_ratio_max": 1.894
+  },
+  {
+   "month": 11,
+   "d_tmax": 2.55,
+   "d_tmin": 1.89,
+   "precip_ratio": 0.902,
+   "d_tmean_min": 1.97,
+   "d_tmean_max": 2.41,
+   "precip_ratio_min": 0.683,
+   "precip_ratio_max": 1.036
+  },
+  {
+   "month": 12,
+   "d_tmax": 2.38,
+   "d_tmin": 1.37,
+   "precip_ratio": 1.032,
+   "d_tmean_min": 1.43,
+   "d_tmean_max": 2.55,
+   "precip_ratio_min": 0.781,
+   "precip_ratio_max": 1.264
+  }
+ ]
+}

@@ -1,4 +1,4 @@
-"""Clients for NASA POWER Agroclimatology API and SRTM/DEM Terrain Slope."""
+"""Clients for NASA POWER Agroclimatology API and terrain slope (Copernicus DEM GLO-90 via Open-Meteo)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ import asyncio
 import math
 import httpx
 
+from .et0 import ea_from_rh_mean, et0_penman_monteith, monthly_soil_heat_flux
 from .schemas import MonthlyClimate, ParcelDiagnoseResponse, SoilTextureType, TerrainInfo
+from .ttl_cache import async_ttl_cache
 
 MONTH_LABELS = [
     "Ene", "Feb", "Mar", "Abr", "May", "Jun",
@@ -17,48 +19,36 @@ MONTH_KEYS = [
     "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
 ]
 DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+# Science notes (checked against the POWER daily API and physical limits, see README "Water balance"):
+# * Climatology T2M_MAX / T2M_MIN are the ABSOLUTE monthly extremes of the period (e.g. Seville July 45.7 °C
+#   vs 38.0 °C mean daily max) — not usable for frost/heat. Typical daily max/min = T2M ± T2M_RANGE/2
+#   (T2M_RANGE = mean daily range; within ~0.1–1.1 °C of the daily series, slightly cool in cold months).
+# * EVPTRNS is not used: neither its declared unit (MJ/m²/day) nor mm/day is physically consistent across
+#   sites (Amazon ET > rain as mm; semi-arid ET ≈ 10–40 % of rain as MJ). Water demand is FAO-56
+#   Penman-Monteith ET0 computed from POWER inputs (app/et0.py).
+# * ALLSKY/CLRSKY_SFC_SW_DWN come in MJ/m²/day in the AG community: kWh = MJ / 3.6.
+MJ_PER_KWH = 3.6
+# NASA POWER marks missing values with -999.
+POWER_FILL_THRESHOLD = -990.0
+
+
+def missing_power_values(raw_params: dict[str, dict[str, float]]) -> list[str]:
+    """Returns 'PARAM:MON' entries that are absent or fill values (-999) in a climatology payload."""
+    missing: list[str] = []
+    for param in NASA_PARAMS.split(","):
+        series = raw_params.get(param) or {}
+        for key in MONTH_KEYS:
+            value = series.get(key)
+            if value is None or float(value) <= POWER_FILL_THRESHOLD:
+                missing.append(f"{param}:{key}")
+    return missing
 
 NASA_POWER_URL = "https://power.larc.nasa.gov/api/temporal/climatology/point"
-NASA_PARAMS = "T2M,T2M_MIN,T2M_MAX,PRECTOTCORR,RH2M,ALLSKY_SFC_SW_DWN,GWETTOP,GWETROOT,EVPTRNS"
+NASA_PARAMS = "T2M,T2M_RANGE,PRECTOTCORR,RH2M,WS2M,PS,ALLSKY_SFC_SW_DWN,CLRSKY_SFC_SW_DWN,GWETTOP,GWETROOT"
 ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 
 
-def _synthetic_climatology(lat: float) -> dict[str, dict[str, float]]:
-    """Deterministic latitude-based fallback used only when NASA POWER is unreachable."""
-    abs_lat = abs(lat)
-    hemisphere_sign = 1.0 if lat >= 0 else -1.0
-    base_temp = max(4.0, 28.0 - 0.42 * abs_lat)
-    amp = min(14.0, 2.0 + 0.22 * abs_lat)
-
-    result: dict[str, dict[str, float]] = {
-        "T2M": {},
-        "T2M_MIN": {},
-        "T2M_MAX": {},
-        "PRECTOTCORR": {},
-        "RH2M": {},
-        "ALLSKY_SFC_SW_DWN": {},
-        "GWETTOP": {},
-        "GWETROOT": {},
-        "EVPTRNS": {},
-    }
-    for idx, key in enumerate(MONTH_KEYS):
-        phase = ((idx + 1) - (7 if hemisphere_sign > 0 else 1)) * (2 * math.pi / 12.0)
-        t_mean = base_temp + amp * math.cos(phase)
-        precip_day = max(0.3, 3.2 + 2.4 * math.cos(phase - 0.5))
-        wetness = max(0.2, min(0.85, 0.45 + 0.2 * math.cos(phase - 0.5)))
-        et_day = max(0.2, min(4.5, 0.8 + 0.9 * math.cos(phase)))
-        result["T2M"][key] = round(t_mean, 2)
-        result["T2M_MIN"][key] = round(t_mean - 5.5, 2)
-        result["T2M_MAX"][key] = round(t_mean + 6.0, 2)
-        result["PRECTOTCORR"][key] = round(precip_day, 2)
-        result["RH2M"][key] = round(max(35.0, min(85.0, 62.0 + 12.0 * math.cos(phase - 0.5))), 1)
-        result["ALLSKY_SFC_SW_DWN"][key] = round(max(2.0, 5.2 + 1.5 * math.cos(phase)), 2)
-        result["GWETTOP"][key] = round(wetness, 2)
-        result["GWETROOT"][key] = round(min(0.9, wetness + 0.05), 2)
-        result["EVPTRNS"][key] = round(et_day, 2)
-    return result
-
-
+@async_ttl_cache(ttl_seconds=24 * 3600, should_cache=lambda result: result[1])  # result = (raw, live, source)
 async def fetch_nasa_power_climatology(
     lat: float,
     lon: float,
@@ -78,11 +68,15 @@ async def fetch_nasa_power_climatology(
             resp.raise_for_status()
             payload = resp.json()
             parameter_data = payload["properties"]["parameter"]
-            return parameter_data, True, "NASA POWER Agroclimatology (Climatology API)"
     except Exception:
         return ({}, False, "NASA POWER no disponible")
+    # Never fill gaps: an incomplete payload is reported as unavailable (HTTP 503 upstream).
+    if missing_power_values(parameter_data):
+        return ({}, False, "NASA POWER: datos incompletos para este punto")
+    return parameter_data, True, "NASA POWER Agroclimatology (Climatology API)"
 
 
+@async_ttl_cache(ttl_seconds=24 * 3600, should_cache=lambda terrain: terrain.live_terrain_data)
 async def fetch_terrain_info(
     lat: float,
     lon: float,
@@ -113,7 +107,7 @@ async def fetch_terrain_info(
                 elevation_m=round(c_elev, 1),
                 slope_pct=slope_pct,
                 erosion_risk=erosion,
-                terrain_source="Copernicus/SRTM DEM (Open-Meteo Elevation)",
+                terrain_source="Copernicus DEM GLO-90 (ESA, vía Open-Meteo Elevation)",
                 live_terrain_data=True,
             )
     except Exception:
@@ -151,7 +145,7 @@ def build_diagnosis(
 ) -> ParcelDiagnoseResponse:
     """Compute farmer- and agronomist-facing vulnerability indicators from NASA + terrain data."""
     rain_factor = max(0.2, 1.0 + rain_delta_pct / 100.0)
-    et_temp_factor = max(0.85, 1.0 + 0.04 * temp_delta_c)
+    t_means = [float(raw_params["T2M"][k]) + temp_delta_c for k in MONTH_KEYS]
     monthly: list[MonthlyClimate] = []
 
     dry_months: list[str] = []
@@ -167,19 +161,32 @@ def build_diagnosis(
 
     for idx, key in enumerate(MONTH_KEYS):
         label = MONTH_LABELS[idx]
-        t_mean = float(raw_params["T2M"].get(key, 18.0)) + temp_delta_c
-        t_min = float(raw_params["T2M_MIN"].get(key, t_mean - 5.0)) + temp_delta_c
-        t_max = float(raw_params["T2M_MAX"].get(key, t_mean + 5.0)) + temp_delta_c
-        precip_day = max(0.0, float(raw_params["PRECTOTCORR"].get(key, 2.0)) * rain_factor)
+        # Payload completeness is validated on fetch (missing_power_values): no default values here.
+        t_mean = t_means[idx]
+        half_range = float(raw_params["T2M_RANGE"][key]) / 2.0
+        t_min = t_mean - half_range  # typical daily minimum
+        t_max = t_mean + half_range  # typical daily maximum
+        precip_day = max(0.0, float(raw_params["PRECTOTCORR"][key]) * rain_factor)
         precip_month = precip_day * DAYS_IN_MONTH[idx]
-        et_day = max(0.0, float(raw_params.get("EVPTRNS", {}).get(key, 1.2)) * et_temp_factor)
+        rh = float(raw_params["RH2M"][key])
+        rs_mj = float(raw_params["ALLSKY_SFC_SW_DWN"][key])
+        # Reference crop water demand, FAO-56 Penman-Monteith (warming scenario: same RH, warmer air).
+        et_day = et0_penman_monteith(
+            tmax_c=t_max,
+            tmin_c=t_min,
+            ea_kpa=ea_from_rh_mean(rh, t_max, t_min),
+            rs_mj=rs_mj,
+            rso_mj=float(raw_params["CLRSKY_SFC_SW_DWN"][key]),
+            u2_ms=float(raw_params["WS2M"][key]),
+            pressure_kpa=float(raw_params["PS"][key]),
+            g_mj=monthly_soil_heat_flux(t_means[idx - 1], t_means[(idx + 1) % 12]),
+        )
         et_month = et_day * DAYS_IN_MONTH[idx]
         water_bal = precip_month - et_month
 
-        wet_top = max(0.0, min(1.0, float(raw_params.get("GWETTOP", {}).get(key, 0.45)) * (rain_factor ** 0.4)))
-        wet_root = max(0.0, min(1.0, float(raw_params.get("GWETROOT", {}).get(key, 0.48)) * (rain_factor ** 0.3)))
-        solar = float(raw_params["ALLSKY_SFC_SW_DWN"].get(key, 4.5))
-        rh = float(raw_params["RH2M"].get(key, 60.0))
+        wet_top = max(0.0, min(1.0, float(raw_params["GWETTOP"][key]) * (rain_factor ** 0.4)))
+        wet_root = max(0.0, min(1.0, float(raw_params["GWETROOT"][key]) * (rain_factor ** 0.3)))
+        solar = rs_mj / MJ_PER_KWH
 
         frost = t_min <= 2.0
         heat = t_max >= 31.0 or t_mean >= 26.5
@@ -254,7 +261,7 @@ def build_diagnosis(
                        if terrain.live_terrain_data else "Altitud, pendiente y erosion desconocidas")
     agronomist_summary = (
         f"{data_source} | {terrain_summary}. "
-        f"P_anual={annual_precip_mm:.0f} mm, ET_anual={annual_et_mm:.0f} mm, Balance={annual_balance:+.0f} mm, "
+        f"P_anual={annual_precip_mm:.0f} mm, ET0_FAO56_anual={annual_et_mm:.0f} mm, Balance={annual_balance:+.0f} mm, "
         f"T_media={annual_temp:.1f} C, Humedad_suelo(GWETTOP={avg_top:.2f}, GWETROOT={avg_root:.2f}). "
         f"Escenario: lluvia {rain_delta_pct:+.0f}%, temp {temp_delta_c:+.1f} C. "
         f"Meses secos: {len(dry_months)}, heladas: {len(frost_months)}, estres termico: {len(heat_months)}."

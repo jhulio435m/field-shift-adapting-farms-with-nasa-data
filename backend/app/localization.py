@@ -55,7 +55,7 @@ def alert_en(alert: WeeklyAlertSummary) -> None:
         alert.source = "7-day forecast unavailable"
         alert.farmer_alert_message = "The 7-day rain, storm and frost forecast could not be retrieved."
         return
-    alert.source = "Open-Meteo (7-day forecast)"
+    alert.source = "ECMWF IFS 0.25° (7-day forecast, via Open-Meteo)"
     storm = [day.date for day in alert.days if day.is_storm]
     frost = [day.date for day in alert.days if day.is_frost]
     rain = [day.date for day in alert.days if day.is_rain and not day.is_storm]
@@ -95,12 +95,17 @@ def historical_en(history: HistoricalCorrelationSummary) -> None:
     )
     ndvi = (f" Point NDVI={history.latest_ndvi} on {history.latest_ndvi_date}."
             if history.latest_ndvi is not None else " Point NDVI unavailable.")
+    def _p(value: float | None) -> str:
+        return "n/a" if value is None else ("<0.001" if value < 0.001 else f"{value:.3f}")
+
+    ci = history.temp_trend_ci95_c_per_decade
+    ci_txt = f" (95% CI {ci[0]:+.2f} to {ci[1]:+.2f}, p={_p(history.temp_trend_p_value)})" if ci else ""
     history.correlation_interpretation_agronomist = (
         f"NASA POWER 2005–2024 ({history.years_analyzed} annual means): temperature trend "
-        f"{history.temp_trend_c_per_decade:+.2f} °C/decade; recent rainfall change "
+        f"{history.temp_trend_c_per_decade:+.2f} °C/decade{ci_txt}; recent rainfall change "
         f"{history.precip_change_pct_recent_5y:+.1f}%; relatively dry years "
         f"{history.drought_years_last_20}; Pearson r(PRECTOTCORR, modelled GWETTOP)="
-        f"{history.rain_soil_moisture_corr:.2f}. Sentinel-2 L2A sample: "
+        f"{history.rain_soil_moisture_corr:.2f} (p={_p(history.rain_soil_moisture_p_value)}). Sentinel-2 L2A sample: "
         f"{history.sentinel2_clear_scenes_12m} low-cloud scenes.{ndvi} "
         "Correlation is descriptive, not causal; field soil measurements are still needed."
     )
@@ -126,7 +131,7 @@ def diagnosis_en(d: ParcelDiagnoseResponse, rain_delta: float = 0, temp_delta: f
     terrain = (f"elevation {d.terrain.elevation_m:.0f} m, estimated slope {d.terrain.slope_pct:.1f}% ({d.terrain.erosion_risk} erosion risk)"
                if d.terrain.live_terrain_data else "elevation and slope unavailable")
     d.agronomist_summary = (
-        f"{d.data_source}; {terrain}. Annual rain {d.annual_precip_mm:.0f} mm, ET "
+        f"{d.data_source}; {terrain}. Annual rain {d.annual_precip_mm:.0f} mm, ET0 (FAO-56) "
         f"{d.annual_et_mm:.0f} mm, water balance {d.annual_water_balance_mm:+.0f} mm; "
         f"mean temperature {d.annual_temp_mean_c:.1f} °C; modelled GWETTOP "
         f"{d.avg_soil_moisture_top:.2f}, GWETROOT {d.avg_soil_moisture_root:.2f}. "
@@ -179,7 +184,7 @@ def strategy_en(strategy: RotationStrategy, d: ParcelDiagnoseResponse, crop_key:
         if strategy.id == "drought_resilient":
             strategy.why_suggested_farmer = (f"Crops suited to the {zone_text} may use less water "
                                              "and make better use of remaining soil moisture.")
-            strategy.why_suggested_agronomist = (f"Adapted to the {zone_text}; annual ET {d.annual_et_mm:.0f} mm "
+            strategy.why_suggested_agronomist = (f"Adapted to the {zone_text}; annual ET0 {d.annual_et_mm:.0f} mm "
                                                 f"and modelled root-zone GWETROOT {d.avg_soil_moisture_root:.2f}.")
             strategy.evidence = [f"NASA POWER and terrain: {dry} dry months, {heat} heat-stress months, {elev}.",
                                  f"Modelled mean root-zone moisture GWETROOT {d.avg_soil_moisture_root:.2f}."]

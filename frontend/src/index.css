@@ -1,18 +1,59 @@
 @import "tailwindcss";
+@import "@fontsource-variable/geist";
+
+/* Design tokens — single dark theme, one accent. Use these classes (bg-surface, text-muted, bg-primary…), never raw hex. */
+@theme {
+  --font-sans: 'Geist Variable', 'Noto Sans Devanagari', 'Nirmala UI', system-ui, sans-serif;
+  --color-bg: #09090b;
+  --color-surface: #111113;
+  --color-surface-2: #18181b;
+  --color-surface-3: #232327;
+  --color-border: #27272a;
+  --color-border-strong: #3f3f46;
+  --color-fg: #fafafa;
+  --color-fg-2: #d4d4d8;
+  --color-muted: #a1a1aa;
+  --color-subtle: #71717a;
+  --color-primary: #a3e635;
+  --color-primary-hover: #bef264;
+  --color-primary-fg: #0a0a0a;
+  --color-accent: #bef264;
+  --color-accent-soft: rgb(163 230 53 / 0.1);
+  --color-warn: #fbbf24;
+  --color-warn-soft: rgb(251 191 36 / 0.1);
+  --color-danger: #f87171;
+  --color-danger-soft: rgb(248 113 113 / 0.1);
+  --color-info: #38bdf8;
+  --color-info-soft: rgb(56 189 248 / 0.1);
+}
 
 :root {
-  --bg: #fafaf8;
-  --surface: #ffffff;
-  --ink: #111813;
-  --muted: #526056;
-  --accent: #1b4332;
-  --accent-soft: #e6f4ea;
-  --border: #e3e6e1;
+  color-scheme: dark;
+  --bg: var(--color-bg);
+  --surface: var(--color-surface);
+  --ink: var(--color-fg);
+  --muted: var(--color-muted);
+  --accent: var(--color-primary);
+  --accent-soft: var(--color-accent-soft);
+  --border: var(--color-border);
 }
 
 @layer base {
   * {
     box-sizing: border-box;
+  }
+
+  /* Native popup options need explicit paired colors on Linux/Windows browsers. */
+  select {
+    color-scheme: dark;
+    background-color: var(--color-surface);
+    color: var(--color-fg);
+  }
+
+  select option,
+  select optgroup {
+    background-color: var(--color-surface);
+    color: var(--color-fg);
   }
 
   ::selection {
@@ -22,7 +63,7 @@
 
   body {
     margin: 0;
-    font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-family: var(--font-sans);
     background: var(--bg);
     color: var(--ink);
     line-height: 1.5;
@@ -62,8 +103,90 @@
   width: 100%;
 }
 
-@media (max-width: 640px) {
-  #map {
-    height: 280px;
-  }
+html, body, #root { height: 100%; overflow: hidden; }
+.workspace-shell { display: flex; height: 100dvh; overflow: hidden; background: var(--color-bg); color: var(--color-fg); }
+.workspace-main { flex: 1; min-width: 0; min-height: 0; }
+.workspace-canvas { height: 100%; position: relative; overflow: hidden; }
+#workspaceCenter { min-height: 0; }
+.map-workspace { position: relative; height: 100%; overflow: hidden; }
+.map-workspace .map-shell { position: absolute; inset: 0; margin: 0; border: 0; border-radius: 0; }
+.map-workspace #map { height: 100%; width: 100%; }
+@media (min-width: 1024px) { .workspace-main { margin-left: 228px; } }
+@media (max-width: 1023px) { .workspace-shell { flex-direction: column; } .workspace-main { overflow: hidden; } }
+
+/* Geolocation control aligned with the YACHA palette */
+/* Idle: light icon on the dark button (was near-black on dark). Active: dark icon on lime. */
+.leaflet-control-locate {
+  --locate-control-icon-color: var(--color-fg);
+  --locate-control-active-color: var(--color-primary-fg);
+  --locate-control-following-color: var(--color-primary-fg);
 }
+
+.leaflet-control-locate a {
+  border-radius: 4px;
+}
+
+.leaflet-control-locate.active a {
+  background-color: var(--color-primary);
+}
+
+@media (max-width: 640px) {
+  .map-compact-controls { flex-direction: column; align-items: flex-end; }
+  .map-drawing-controls { top: 6rem; }
+}
+
+/* Dark chrome for Leaflet and scrollbars (minimal dark theme). */
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: var(--color-surface);
+  color: var(--color-fg);
+  border: 1px solid var(--color-border);
+}
+
+.leaflet-bar a {
+  background-color: var(--color-surface-2);
+  color: var(--color-fg);
+  border-color: var(--color-border);
+}
+
+.leaflet-bar a:hover {
+  background-color: var(--color-surface-3);
+}
+
+/* Tooltips (vertex numbers while drawing, parcel labels, marker, draft readout): Leaflet's default is
+   white with black text — themed dark like the rest of the map chrome. */
+.leaflet-tooltip {
+  background: var(--color-surface);
+  color: var(--color-fg);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
+  font-weight: 600;
+}
+.leaflet-tooltip-top::before { border-top-color: var(--color-border-strong); }
+.leaflet-tooltip-bottom::before { border-bottom-color: var(--color-border-strong); }
+.leaflet-tooltip-left::before { border-left-color: var(--color-border-strong); }
+.leaflet-tooltip-right::before { border-right-color: var(--color-border-strong); }
+
+.leaflet-control-attribution {
+  background: color-mix(in srgb, var(--color-bg) 75%, transparent) !important;
+  color: var(--color-muted);
+}
+
+.leaflet-control-attribution a {
+  color: var(--color-accent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+/* While drawing a parcel, the drawing toolbar (with “Terminar”) owns the top of the map: hide the KPI strip that covered it. */
+.map-stage:has(.map-drawing-controls) .kpi-strip { display: none; }
+
+/* NASA GIBS rasters are coarse (km-scale pixels): show them as a crisp data grid, not a blurry blob. */
+.gibs-layer img.leaflet-tile { image-rendering: pixelated; }
+.parcel-location-marker { background: transparent; border: 0; }
+.parcel-location-marker:focus-visible { outline: 2px solid #a3e635; outline-offset: 3px; border-radius: 6px; }
+.map-workspace .map-shell > .map-layer-warning { display: block; }

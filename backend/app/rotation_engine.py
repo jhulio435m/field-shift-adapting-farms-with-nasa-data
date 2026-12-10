@@ -9,6 +9,7 @@ from .schemas import (
     ParcelDiagnoseResponse,
     PriorityType,
     RotationStrategy,
+    ScoreFactor,
     SoilTextureType,
 )
 
@@ -18,7 +19,98 @@ CURRENT_CROP_NAMES: dict[CropKey, str] = {
     "wheat_continuous": "Trigo / cereal continuo",
     "rice_continuous": "Arroz continuo",
     "mixed_vegetables": "Hortalizas mixtas",
+    "quinoa_andina": "Quinua andina",
+    "legume_rotation": "Leguminosas",
+    "root_crops": "Raíces y remolacha",
+    "tomato_solanaceae": "Tomate",
+    "cucurbits": "Zapallo y sandía",
+    "forage_grass": "Forrajes y pastos",
+    "agroforestry_fruit": "Frutales agroforestales",
+
 }
+
+
+# Agronomic profile per strategy (0..1). The CURRENT rotation is scored with the same formula as the
+# alternatives, so it can rank first when the parcel's data and the farmer's priority favour it.
+#   water_saving: low water use in dry months · dry_cover: soil covered in dry/bare months
+#   n_fix: biological nitrogen fixation · pest_break: breaks pest/disease cycles
+#   erosion: protects soil on slopes · income: forage / supplemental income · familiar: known crop, gear, buyers
+_ALT_PROFILES: dict[str, dict[str, float]] = {
+    "drought_resilient": {"water_saving": 0.9, "dry_cover": 0.6, "n_fix": 0.4, "pest_break": 0.7, "erosion": 0.5, "income": 0.4, "familiar": 0.3},
+    "soil_regenerative": {"water_saving": 0.6, "dry_cover": 0.9, "n_fix": 1.0, "pest_break": 0.8, "erosion": 0.9, "income": 0.3, "familiar": 0.3},
+    "forage_income": {"water_saving": 0.5, "dry_cover": 0.8, "n_fix": 0.6, "pest_break": 0.6, "erosion": 0.8, "income": 0.9, "familiar": 0.3},
+}
+_HIGH_WATER_CROPS = {"maize_continuous", "rice_continuous", "potato_continuous", "tomato_solanaceae", "cucurbits"}
+_CONTINUOUS_CROPS = {"maize_continuous", "potato_continuous", "wheat_continuous", "rice_continuous"}
+
+
+def _current_profile(current_crop: CropKey) -> dict[str, float]:
+    """Profile of the farmer's current rotation from the crop family."""
+    water = 0.05 if current_crop == "rice_continuous" else 0.2 if current_crop in _HIGH_WATER_CROPS else 0.5
+    if current_crop in ("quinoa_andina", "legume_rotation"):
+        water = 0.65
+    perennial = current_crop in ("forage_grass", "agroforestry_fruit")
+    return {
+        "water_saving": water,
+        "dry_cover": 0.8 if perennial else 0.4 if current_crop == "legume_rotation" else 0.1,
+        "n_fix": 0.9 if current_crop == "legume_rotation" else 0.0,
+        "pest_break": 0.0 if current_crop in _CONTINUOUS_CROPS else 0.6 if current_crop == "legume_rotation" else 0.4,
+        "erosion": 0.8 if perennial else 0.15,
+        "income": 0.9 if current_crop == "forage_grass" else 0.5,
+        "familiar": 1.0,
+    }
+
+
+PRIORITIES: tuple[PriorityType, ...] = ("water", "soil_health", "pest_disruption", "forage_income")
+
+
+def _score_breakdown(
+    profile: dict[str, float],
+    diagnosis: ParcelDiagnoseResponse,
+    irrigation: IrrigationType,
+    priority: PriorityType,
+    has_livestock: bool,
+) -> tuple[int, list[ScoreFactor]]:
+    """Weighted mean of the profile; weights = parcel pressures (NASA data) + farmer priority. Same for every strategy."""
+    dry = len(diagnosis.dry_months)
+    heat = len(diagnosis.heat_stress_months)
+    bare = len(diagnosis.bare_soil_risk_months)
+    irrigation_relief = {"rainfed": 1.0, "limited": 0.6, "irrigated": 0.3}.get(irrigation, 1.0)
+    ext = diagnosis.climate_extremes
+    # Observed extremes (NASA POWER daily, 2005–2024): heat waves add water demand, erosive rain adds erosion pressure.
+    heat_wave_days = (ext.heat_wave_days_per_year or 0.0) if ext and ext.live else 0.0
+    heavy_rain_days = (ext.heavy_rain_days_per_year or 0.0) if ext and ext.live else 0.0
+    water_pressure = min(1.0, dry / 6.0 + heat / 12.0 + heat_wave_days / 60.0) * irrigation_relief
+    erosion_pressure = min(1.0, {"high": 1.0, "moderate": 0.6, "low": 0.2}.get(diagnosis.terrain.erosion_risk, 0.4) + heavy_rain_days / 20.0)
+    bare_pressure = min(1.0, bare / 6.0)
+    weights = {
+        "water_saving": 1.0 + 3.0 * water_pressure + (2.5 if priority == "water" else 0.0),
+        "dry_cover": 1.0 + 2.0 * bare_pressure + (1.0 if priority == "soil_health" else 0.0),
+        "n_fix": 1.0 + (2.5 if priority == "soil_health" else 0.0),
+        "pest_break": 1.0 + (2.5 if priority == "pest_disruption" else 0.0),
+        "erosion": 1.0 + 2.0 * erosion_pressure + (1.0 if priority == "soil_health" else 0.0),
+        "income": 1.0 + (2.5 if priority == "forage_income" else 0.0) + (1.0 if has_livestock else 0.0),
+        # Adoption cost of change (learning, equipment, buyers) — the farmer's experience counts.
+        "familiar": 1.5,
+    }
+    total = sum(weights.values())
+    factors = [
+        ScoreFactor(key=k, weight_pct=round(100.0 * w / total, 1), value=round(profile[k], 2),
+                    points=round(100.0 * w * profile[k] / total, 1))
+        for k, w in weights.items()
+    ]
+    score = 100.0 * sum(weights[k] * profile[k] for k in weights) / total
+    return int(round(max(5.0, min(98.0, score)))), factors
+
+
+def _fit_score(
+    profile: dict[str, float],
+    diagnosis: ParcelDiagnoseResponse,
+    irrigation: IrrigationType,
+    priority: PriorityType,
+    has_livestock: bool,
+) -> int:
+    return _score_breakdown(profile, diagnosis, irrigation, priority, has_livestock)[0]
 
 
 def _agro_zone(diagnosis: ParcelDiagnoseResponse) -> str:
@@ -130,17 +222,8 @@ def compare_rotations(
         else f"Textura reportada por agricultor: {soil_texture}; falta analisis quimico de pH y materia organica."
     )
 
-    # 1. Current baseline
-    baseline_score = 52 - min(22, dry_count * 3) - min(12, heat_count * 2)
-    if erosion == "high":
-        baseline_score -= 10
-    elif erosion == "moderate":
-        baseline_score -= 5
-    if soil_texture == "sandy":
-        baseline_score -= 4
-    if irrigation == "irrigated":
-        baseline_score += 10
-    baseline_score = max(15, min(75, baseline_score))
+    # 1. Current baseline (same scoring formula as the alternatives)
+    baseline_score = _fit_score(_current_profile(current_crop), diagnosis, irrigation, priority, has_livestock)
 
     current_strategy = RotationStrategy(
         id="current_baseline",
@@ -177,12 +260,7 @@ def compare_rotations(
     )
 
     # 2. Water-saving / Drought-resilient strategy
-    water_score = 72 + (14 if priority == "water" else 4) + (8 if irrigation == "rainfed" else 2)
-    if dry_count >= 4 or diagnosis.avg_soil_moisture_top < 0.42:
-        water_score += 6
-    if soil_texture == "sandy":
-        water_score += 4
-    water_score = min(97, water_score)
+    water_score = _fit_score(_ALT_PROFILES["drought_resilient"], diagnosis, irrigation, priority, has_livestock)
 
     water_strategy = RotationStrategy(
         id="drought_resilient",
@@ -196,7 +274,7 @@ def compare_rotations(
             "la falta de lluvia y aprovechan la humedad que queda en el suelo."
         ),
         why_suggested_agronomist=(
-            f"Seleccion adaptada a {zone_label}. Reduce demanda evapotranspirativa (ET anual {diagnosis.annual_et_mm:.0f} mm) "
+            f"Seleccion adaptada a {zone_label}. Reduce demanda evapotranspirativa (ET0 FAO-56 anual {diagnosis.annual_et_mm:.0f} mm) "
             f"y aprovecha humedad radicular residual (GWETROOT={diagnosis.avg_soil_moisture_root:.2f})."
         ),
         evidence=[
@@ -220,12 +298,7 @@ def compare_rotations(
     )
 
     # 3. Soil-regenerating / Nitrogen-fixing + Cover crop strategy
-    soil_score = 74 + (15 if priority == "soil_health" else 5) + (10 if priority == "pest_disruption" else 0)
-    if erosion in ("moderate", "high"):
-        soil_score += 6
-    if zone == "highland_cold":
-        soil_score += 2
-    soil_score = min(98, soil_score)
+    soil_score = _fit_score(_ALT_PROFILES["soil_regenerative"], diagnosis, irrigation, priority, has_livestock)
 
     soil_strategy = RotationStrategy(
         id="soil_regenerative",
@@ -263,10 +336,7 @@ def compare_rotations(
     )
 
     # 4. Forage & Supplemental Income strategy
-    forage_score = 68 + (16 if priority == "forage_income" else 3) + (10 if has_livestock else 0)
-    if frost_count >= 2:
-        forage_score += 4
-    forage_score = min(96, forage_score)
+    forage_score = _fit_score(_ALT_PROFILES["forage_income"], diagnosis, irrigation, priority, has_livestock)
 
     forage_strategy = RotationStrategy(
         id="forage_income",
@@ -304,5 +374,21 @@ def compare_rotations(
     )
 
     strategies = [water_strategy, soil_strategy, forage_strategy, current_strategy]
-    strategies.sort(key=lambda s: (not s.is_current, s.fit_score), reverse=True)
+    # Explainability: the same index and its per-criterion breakdown for every priority.
+    for strategy in strategies:
+        if strategy.is_current:
+            strategy.sequence_roles = ['current'] * len(strategy.sequence)
+        elif strategy.id == 'drought_resilient':
+            strategy.sequence_roles = ['current','food','food']
+        elif strategy.id == 'soil_regenerative':
+            strategy.sequence_roles = ['current','food' if zone == 'highland_cold' else 'soil_support','cover']
+        elif strategy.id == 'forage_income':
+            strategy.sequence_roles = ['current','forage','forage']
+        profile = _current_profile(current_crop) if strategy.is_current else _ALT_PROFILES[strategy.id]
+        for prio in PRIORITIES:
+            score, factors = _score_breakdown(profile, diagnosis, irrigation, prio, has_livestock)
+            strategy.score_by_priority[prio] = score
+            strategy.factors_by_priority[prio] = factors
+    # Ranked by score only: the current rotation is not pushed to the bottom (ties keep it first).
+    strategies.sort(key=lambda s: (s.fit_score, s.is_current), reverse=True)
     return strategies

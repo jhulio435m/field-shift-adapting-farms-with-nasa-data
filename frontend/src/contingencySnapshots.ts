@@ -1,4 +1,5 @@
 import verifiedSnapshotsRaw from './data/verifiedSnapshots.json';
+import { translatePayload } from './localization';
 import type { Language, Parcel, RotationCompareResponse } from './types';
 
 const STORAGE_KEY = 'fieldShiftVerifiedSnapshots';
@@ -78,15 +79,19 @@ export function saveVerifiedSnapshot(
   }
 }
 
+const SNAPSHOT_TOLERANCE_DEG = 0.12;
+
 function resolveBundledKey(
   parcel: Parcel,
   rainDeltaPct: number,
   tempDeltaC: number,
   language: Language,
 ): string | null {
+  // Tolerance 0.12°: the demo parcels moved from town to farmland (~10 km) but stay in the same
+  // NASA POWER grid cell (0.5° × 0.625°) as the bundled captures, so the captured climate still applies.
   const isMantaro =
-    Math.abs(parcel.lat - -12.065) < 0.05 &&
-    Math.abs(parcel.lon - -75.2049) < 0.05 &&
+    Math.abs(parcel.lat - -12.065) < SNAPSHOT_TOLERANCE_DEG &&
+    Math.abs(parcel.lon - -75.2049) < SNAPSHOT_TOLERANCE_DEG &&
     parcel.current_crop === 'potato_continuous' &&
     parcel.irrigation === 'rainfed' &&
     parcel.priority === 'soil_health' &&
@@ -94,8 +99,8 @@ function resolveBundledKey(
     Boolean(parcel.has_livestock) === true;
 
   const isPiura =
-    Math.abs(parcel.lat - -5.1945) < 0.05 &&
-    Math.abs(parcel.lon - -80.6328) < 0.05 &&
+    Math.abs(parcel.lat - -5.1945) < SNAPSHOT_TOLERANCE_DEG &&
+    Math.abs(parcel.lon - -80.6328) < SNAPSHOT_TOLERANCE_DEG &&
     parcel.current_crop === 'rice_continuous' &&
     parcel.irrigation === 'irrigated' &&
     parcel.priority === 'water' &&
@@ -111,7 +116,7 @@ function resolveBundledKey(
   else if (rainDeltaPct === 20 && tempDeltaC === 0.5) scenario = 'rainy';
 
   if (!scenario) return null;
-  const key = `${region}_${scenario}_${language}`;
+  const key = `${region}_${scenario}_${language === 'es' ? 'es' : 'en'}`;
   return key in bundledSnapshots ? key : null;
 }
 
@@ -137,7 +142,7 @@ export function getVerifiedSnapshot(
   const bundledKey = resolveBundledKey(parcel, rainDeltaPct, tempDeltaC, language);
   if (bundledKey) {
     return {
-      data: bundledSnapshots[bundledKey],
+      data: translatePayload(bundledSnapshots[bundledKey], language),
       savedAt: BUNDLED_CAPTURE_TIMESTAMP,
       origin: 'verified_demo_capture',
     };

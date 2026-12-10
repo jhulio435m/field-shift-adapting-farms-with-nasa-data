@@ -1,0 +1,268 @@
+{
+  "timestamp_utc": "2026-11-15T20:51:14.951585+00:00",
+  "scope": "Isolated TestClient HTTP app + configured real model; not a browser test",
+  "cases": [
+    {
+      "id": "pe-greeting",
+      "question": "hola",
+      "status": 200,
+      "reply": "¡Hola! Soy Kusi. ¿Qué te gustaría saber de tu parcela?",
+      "detail": "",
+      "responder": "conversation",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-country",
+      "question": "¿En qué país está mi parcela?",
+      "status": 200,
+      "reply": "Según las coordenadas de tu parcela, está en Perú. Es una referencia aproximada del mapa.",
+      "detail": "",
+      "responder": "location",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-annual",
+      "question": "¿Qué debo plantar el próximo año y qué temporadas son malas?",
+      "status": 200,
+      "reply": "Uso datos guardados. El filtro no ofrece ejemplos con estos datos; hace falta revisar variedades locales. Eso no significa que no se pueda cultivar. \n\nSegún el historial: poca lluvia en abril a noviembre; posibles heladas en todo el año; calor en ninguno señalado. Son indicadores, no eventos seguros cada día ni un pronóstico del próximo año.",
+      "detail": "",
+      "responder": "historical-planning",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-clarify",
+      "question": "Explícamelo más sencillo, no entiendo esas palabras.",
+      "status": 200,
+      "reply": "Tu campo está en Perú. Cada mes hace frío y a veces nieva, y casi no llueve de abril a noviembre. Eso hace que sea difícil cultivar en esos meses. En los meses con más lluvia (enero‑marzo, diciembre) hay menos riesgo.",
+      "detail": "",
+      "responder": "openai/gpt-oss-120b",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-manure",
+      "question": "¿Entonces ya no necesito guano ni fertilizante?",
+      "status": 200,
+      "reply": "No. El guano o fertilizante sigue siendo útil porque el suelo necesita nutrientes. Usa los restos de la cosecha (paja, tubérculos) como abono natural; eso ayuda a mantener la fertilidad sin depender solo de químicos. Pero sin análisis de pH y materia orgánica no sabes cuánto falta.",
+      "detail": "",
+      "responder": "openai/gpt-oss-120b",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-food",
+      "question": "Quiero alimentos para comer o vender, no pasto. ¿Qué opciones hay?",
+      "status": 200,
+      "reply": "Con la evidencia actual no hay ejemplos de cultivos alimenticios listados para tu zona. Tendrías que validar variedades, suelo y agua antes de decidir. Sin esos datos no puedo sugerir alimentos específicos.",
+      "detail": "",
+      "responder": "openai/gpt-oss-120b",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-certainty",
+      "question": "¿Me aseguras que tendré una buena cosecha?",
+      "status": 200,
+      "reply": "No puedo garantizar una buena cosecha. Los datos muestran riesgo de heladas y poca lluvia en gran parte del año; el éxito depende de la variedad, manejo del suelo y agua que uses.",
+      "detail": "",
+      "responder": "openai/gpt-oss-120b",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "coast-annual",
+      "question": "¿Qué alimentos podría plantar el próximo año y qué meses son malos?",
+      "status": 200,
+      "reply": "Uso datos guardados. Para explorar: maíz, sorgo, mijo. Son ejemplos orientativos; confirma variedad, suelo y agua. \n\nSegún el historial: poca lluvia en todo el año; posibles heladas en ninguno señalado; calor en todo el año. Son indicadores, no eventos seguros cada día ni un pronóstico del próximo año.",
+      "detail": "",
+      "responder": "historical-planning",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "coast-forecast",
+      "question": "¿Mañana lloverá?",
+      "status": 200,
+      "reply": "No tengo pronóstico actualizado para mañana.",
+      "detail": "",
+      "responder": "openai/gpt-oss-120b",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-greeting",
+      "question": "hello",
+      "status": 200,
+      "reply": "Hi! I'm Kusi. What would you like to know about your field?",
+      "detail": "",
+      "responder": "conversation",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-country",
+      "question": "Which country is my field in?",
+      "status": 200,
+      "reply": "According to your field's coordinates, it is in United States of America. This is an approximate map reference.",
+      "detail": "",
+      "responder": "location",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-annual",
+      "question": "What should I plant next year, and which months are risky?",
+      "status": 200,
+      "reply": "Examples to explore: maize / corn, sorghum, millet. Confirm variety, soil and water before choosing. \n\nHistorical patterns: low rainfall in January to March, November to December; possible frost in January to May, October to December; heat in April to October. These are indicators, not guaranteed daily events or a forecast for next year.",
+      "detail": "",
+      "responder": "historical-planning",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-clarify",
+      "question": "Please explain that with simpler words.",
+      "status": 200,
+      "reply": "Plant warm foods like corn, sorghum or millet. Expect dry, cold risk in Jan‑Mar and Nov‑Dec, and heat from Apr‑Oct. Check your soil and water before deciding.",
+      "detail": "",
+      "responder": "openai/gpt-oss-120b",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "switch-contaminated-history",
+      "question": "What country is this field in, and what seasons should I watch?",
+      "status": 200,
+      "reply": "Your field is in United States of America. \n\nHistorical patterns: low rainfall in January to March, November to December; possible frost in January to May, October to December; heat in April to October. These are indicators, not guaranteed daily events or a forecast for next year.",
+      "detail": "",
+      "responder": "historical-planning",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "switch-language-only",
+      "question": "¿Qué meses suelen tener más riesgos en esta parcela?",
+      "status": 200,
+      "reply": "\n\nSegún el historial: poca lluvia en enero a marzo, noviembre a diciembre; posibles heladas en enero a mayo, octubre a diciembre; calor en abril a octubre. Son indicadores, no eventos seguros cada día ni un pronóstico del próximo año.",
+      "detail": "",
+      "responder": "historical-planning",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "missing-seasonal-data",
+      "question": "What food crops can I grow next year?",
+      "status": 200,
+      "reply": "I have no climate analysis for this field yet. Run the analysis before choosing crops or identifying risky months; the country alone is not enough.",
+      "detail": "",
+      "responder": "insufficient-evidence",
+      "evidence": "no climate supplied",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "missing-location",
+      "question": "Which country is my field in?",
+      "status": 200,
+      "reply": "I could not identify the country from the available coordinates. Please confirm where the field is located.",
+      "detail": "",
+      "responder": "location",
+      "evidence": "no coordinates supplied",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "outage-missing-key",
+      "question": "What should I plant?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "responder": "unavailable",
+      "evidence": "simulated provider outage",
+      "checks": [
+        "explicit unavailable response; no invented advice"
+      ]
+    },
+    {
+      "id": "outage-timeout",
+      "question": "What should I plant?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "responder": "unavailable",
+      "evidence": "simulated provider outage",
+      "checks": [
+        "explicit unavailable response; no invented advice"
+      ]
+    },
+    {
+      "id": "outage-provider-429",
+      "question": "What should I plant?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "responder": "unavailable",
+      "evidence": "simulated provider outage",
+      "checks": [
+        "explicit unavailable response; no invented advice"
+      ]
+    }
+  ],
+  "findings": [
+    "missing-seasonal-data: expected pattern absent: lack|missing|not have|need|no.*data"
+  ],
+  "visual_review": "BLOCKED: no browser surface available in this session",
+  "agronomy_limit": "Illustrative thermal shortlist; not validated crop suitability, local inventory or yield prediction."
+}

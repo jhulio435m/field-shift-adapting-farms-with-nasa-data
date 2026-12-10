@@ -3,12 +3,42 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        VITE_KUSI_WHATSAPP_NUMBER: ${VITE_KUSI_WHATSAPP_NUMBER:-}
+        VITE_KUSI_TELEGRAM_BOT: ${VITE_KUSI_TELEGRAM_BOT:-}
+        VITE_PRIVACY_CONTACT: ${VITE_PRIVACY_CONTACT:-}
+        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-}
     ports:
       - "${PORT:-8000}:8000"
     environment:
       FIELD_SHIFT_DB: /app/data/farmers.sqlite3
       FIELD_SHIFT_KUSI_VERIFY_KEY: ${FIELD_SHIFT_KUSI_VERIFY_KEY:-}
       FIELD_SHIFT_DEMO_MODE: ${FIELD_SHIFT_DEMO_MODE:-0}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.groq.com/openai/v1}
+      LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-120b}
+      LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}
+      LLM_FALLBACK_BASE_URL: ${LLM_FALLBACK_BASE_URL:-https://openrouter.ai/api/v1}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-openai/gpt-oss-120b}
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_GRAPH_VERSION: ${WHATSAPP_GRAPH_VERSION:-v21.0}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      REDIRECT_HOSTS: ${REDIRECT_HOSTS:-}
+      CANONICAL_URL: ${CANONICAL_URL:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://127.0.0.1:8000}
+      # Reverse proxies allowed to set X-Forwarded-Proto/For (Docker networks by default)
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      PUBLIC_RATE_LIMIT_PER_MIN: ${PUBLIC_RATE_LIMIT_PER_MIN:-30}
     volumes:
       - field_shift_data:/app/data
     healthcheck:

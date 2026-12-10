@@ -1,14 +1,14 @@
 """Both languages describe the same numeric evidence and preserve uncertainty."""
 
-from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from app.correlation import HistoricalCorrelationSummary
+from app.extremes import unavailable as extremes_unavailable
 from app.forecast_alerts import WeeklyAlertSummary
 from app.main import app
-from app.nasa_power import _synthetic_climatology
+from tests.power_fixture import synthetic_climatology as _synthetic_climatology
 from app.schemas import TerrainInfo
 
 
@@ -37,7 +37,8 @@ def test_spanish_and_english_keep_evidence_and_different_text() -> None:
                'irrigation': 'rainfed', 'priority': 'soil_health', 'soil_texture': 'unknown'}
     with (patch('app.main.fetch_parcel_environment', return_value=environment),
           patch('app.main.fetch_weekly_alerts', return_value=alerts),
-          patch('app.main.fetch_historical_correlation', return_value=history)):
+          patch('app.main.fetch_historical_correlation', return_value=history),
+          patch('app.main.fetch_climate_extremes', return_value=extremes_unavailable())):
         es = client.post('/v1/rotations/compare', json={**payload, 'language': 'es'})
         en = client.post('/v1/rotations/compare', json={**payload, 'language': 'en'})
         capability = client.post('/v1/kusi/capability', json={**payload, 'language': 'en'})
@@ -55,10 +56,3 @@ def test_spanish_and_english_keep_evidence_and_different_text() -> None:
     assert capability.json()['raw_comparison']['strategies'][0]['name'] == english['strategies'][0]['name']
     assert diagnosis.json()['monthly'][0]['month_label'] == 'Jan'
 
-
-def test_ui_has_language_control_and_evidence_panel() -> None:
-    html = (Path(__file__).parents[1] / 'app/static/index.html').read_text()
-    assert 'id="languageSelect"' in html
-    assert 'id="workspaceLeft"' in html
-    assert 'Sentinel-2 NDVI 10 m' in html
-    assert 'historyOk ? `r = ' in html

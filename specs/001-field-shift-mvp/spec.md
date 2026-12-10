@@ -24,15 +24,19 @@ La agricultura enfrenta variabilidad climática extrema, escasez de agua y degra
 
 ### Recorrido acordado del agricultor
 
-1. Completa un formulario breve con nombre y WhatsApp en formato internacional.
-2. Kusi Kusi verifica que controla ese número mediante el canal vinculado. El
-   número escrito en el formulario no concede acceso por sí solo.
-3. Registra una o varias parcelas con ubicación, cultivo actual, riego, suelo y
-   prioridad. Puede seleccionar cada parcela para compararla por separado.
-4. Para cada parcela consulta NASA y compara la rotación actual con alternativas,
+> Actualizado 2026-12-10 por las specs 002–004: el acceso es una **cuenta web**; WhatsApp y
+> Telegram (YachaBot) son canales de alertas y conversación, no de inicio de sesión.
+
+1. Crea su cuenta con email y contraseña o con Google, aceptando la política de privacidad
+   (spec 002, spec 003).
+2. Registra una o varias parcelas dibujándolas en el mapa o con su ubicación: cultivo actual,
+   fecha de siembra, riego, suelo y prioridad. Puede compararlas por separado.
+3. Para cada parcela consulta NASA y compara la rotación actual con alternativas,
    evidencia, vacíos de información, calendario y escenarios climáticos.
+4. Opcionalmente conversa con YachaBot (simulador web, WhatsApp o Telegram) sobre su parcela.
 5. El agrónomo o agricultor revisa la decisión localmente; la herramienta no
    declara una siembra segura ni sustituye la experiencia de campo.
+6. Puede exportar o eliminar sus datos en cualquier momento (spec 003).
 
 ---
 
@@ -56,6 +60,7 @@ La agricultura enfrenta variabilidad climática extrema, escasez de agua y degra
 ---
 
 ## 4. Requerimientos No Funcionales y Restricciones
-- **Restricción de Fuentes:** Solo datos abiertos de NASA, USGS, USDA, ESA/Copernicus, ECMWF y FAO (ningún recurso ni servicio proveniente de China).
+- **Restricción de Fuentes:** Todo dato que entre en un cálculo (diagnóstico, puntajes, alertas) proviene solo de datos abiertos de NASA, USGS, USDA, ESA/Copernicus, ECMWF y FAO (ningún recurso ni servicio proveniente de China). Un distribuidor técnico (p. ej. Open-Meteo) es aceptable si el origen del dato es una de esas fuentes y se fija explícitamente (pronóstico: `models=ecmwf_ifs025`; elevación: Copernicus DEM GLO-90).
+- **Imagen de fondo (solo visual):** el mapa base y la textura del gemelo 3D pueden usar proveedores comerciales (Esri World Imagery) con atribución visible; nunca alimentan un cálculo.
 - **Apoyo, no reemplazo:** Toda salida debe recordar explícitamente que la decisión final pertenece al agricultor y al experto local.
 - **Tolerancia a fallos:** Si la API externa de NASA POWER no responde o hay timeout, el servicio debe indicar claramente el estado de conectividad y degradar de forma transparente sin inventar datos ocultos.

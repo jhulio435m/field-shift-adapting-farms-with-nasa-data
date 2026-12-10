@@ -37,7 +37,7 @@ FIELDS = {
     "climate_months": [
         ("month", "Mes", "number"),
         ("precip_mm_month", "Lluvia mensual (mm)", "number"),
-        ("evapotranspiration_mm_month", "Evapotranspiración mensual (mm)", "number"),
+        ("evapotranspiration_mm_month", "Evapotranspiración de referencia ET0 FAO-56 mensual (mm)", "number"),
         ("water_balance_mm", "Balance hídrico mensual (mm)", "number"),
         ("temp_mean_c", "Temperatura media (°C)", "number"),
         ("soil_moisture_top", "Humedad superficial (fracción)", "number"),

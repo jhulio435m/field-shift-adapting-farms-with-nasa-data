@@ -1,12 +1,14 @@
 """Local farmer profiles and parcels, activated by a signed Kusi Kusi proof.
 
 The Kusi service must verify possession of the WhatsApp sender before issuing
-the proof. Field Shift never treats a typed phone number as verified identity.
+the proof. YACHA never treats a typed phone number as verified identity.
 """
 
 from __future__ import annotations
 
+from datetime import date
 import hashlib
+import math
 import hmac
 import json
 import os
@@ -31,7 +33,9 @@ def database_path() -> Path:
 def connect():
     path = database_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=15)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA busy_timeout=15000")
     path.chmod(0o600)
     try:
         db.row_factory = sqlite3.Row
@@ -56,9 +60,15 @@ def connect():
             has_livestock INTEGER NOT NULL DEFAULT 0,
             area_ha REAL,
             planting_month INTEGER,
+            planting_date TEXT,
             polygon_json TEXT
         );
         CREATE INDEX IF NOT EXISTS parcels_owner ON parcels(farmer_id);
+        CREATE TABLE IF NOT EXISTS sessions (
+            digest TEXT PRIMARY KEY, farmer_id TEXT NOT NULL REFERENCES farmers(id),
+            csrf TEXT NOT NULL, expires INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(farmer_id);
     """)
         existing_cols = {r[1] for r in db.execute("PRAGMA table_info(farmers)").fetchall()}
         migrations = [
@@ -68,15 +78,25 @@ def connect():
             ("bot_audience", "TEXT NOT NULL DEFAULT 'farmer'"),
             ("alert_frequency", "TEXT NOT NULL DEFAULT 'immediate'"),
             ("alerts_enabled", "INTEGER NOT NULL DEFAULT 1"),
+            ("email", "TEXT"),
+            ("password_hash", "TEXT"),
+            ("google_sub", "TEXT"),
+            ("privacy_accepted_at", "INTEGER"),
+            ("reset_digest", "TEXT"),
+            ("reset_expires", "INTEGER"),
         ]
         for col_name, col_def in migrations:
             if col_name not in existing_cols:
                 db.execute(f"ALTER TABLE farmers ADD COLUMN {col_name} {col_def}")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS farmers_email ON farmers(email) WHERE email IS NOT NULL")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS farmers_google ON farmers(google_sub) WHERE google_sub IS NOT NULL")
         parcel_cols = {r[1] for r in db.execute("PRAGMA table_info(parcels)").fetchall()}
         if "area_ha" not in parcel_cols:
             db.execute("ALTER TABLE parcels ADD COLUMN area_ha REAL")
         if "planting_month" not in parcel_cols:
             db.execute("ALTER TABLE parcels ADD COLUMN planting_month INTEGER")
+        if "planting_date" not in parcel_cols:
+            db.execute("ALTER TABLE parcels ADD COLUMN planting_date TEXT")
         if "polygon_json" not in parcel_cols:
             db.execute("ALTER TABLE parcels ADD COLUMN polygon_json TEXT")
         db.execute("PRAGMA foreign_keys=ON")
@@ -92,15 +112,8 @@ def connect():
 def verifier_key() -> bytes:
     value = os.environ.get("FIELD_SHIFT_KUSI_VERIFY_KEY", "")
     if len(value) < 32:
-        raise HTTPException(status_code=503, detail="Verificación Kusi Kusi no configurada")
+        raise HTTPException(status_code=503, detail="Verificación YachaBot no configurada")
     return value.encode()
-
-
-def _demo_verifier_key() -> bytes:
-    value = os.environ.get("FIELD_SHIFT_KUSI_VERIFY_KEY", "")
-    if len(value) >= 32:
-        return value.encode()
-    return b"field-shift-hackathon-demo-verifier-key-2026"
 
 
 def phone_digest(phone: str) -> str:
@@ -187,37 +200,53 @@ def confirm(challenge: str, phone: str, verified_at: int, event_id: str, signatu
     return claim_code
 
 
+def issue_session(db: sqlite3.Connection, farmer_id: str, ttl: int) -> tuple[str, str]:
+    """New independent session (one per device); returns (cookie token, CSRF token)."""
+    token = secrets.token_urlsafe(32)
+    csrf = secrets.token_urlsafe(24)
+    now = int(time.time())
+    db.execute("DELETE FROM sessions WHERE farmer_id=? AND expires<?", (farmer_id, now))
+    db.execute("INSERT INTO sessions(digest, farmer_id, csrf, expires) VALUES(?,?,?,?)",
+               (hashlib.sha256(token.encode()).hexdigest(), farmer_id, csrf, now + ttl))
+    return token, csrf
+
+
+def end_sessions(db: sqlite3.Connection, farmer_id: str) -> None:
+    db.execute("DELETE FROM sessions WHERE farmer_id=?", (farmer_id,))
+
+
 def claim(code: str) -> tuple[str, str]:
     if not 20 <= len(code) <= 100:
         raise HTTPException(status_code=403, detail="Código inválido")
     now = int(time.time())
-    token = secrets.token_urlsafe(32)
-    csrf = secrets.token_urlsafe(24)
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT id FROM farmers WHERE claim_digest=? AND claim_expires>=?",
                          (hashlib.sha256(code.encode()).hexdigest(), now)).fetchone()
         if row is None:
             raise HTTPException(status_code=403, detail="Código vencido o ya utilizado")
-        db.execute("""UPDATE farmers SET session_digest=?, csrf=?, session_expires=?, claim_digest=NULL,
-                      claim_expires=NULL WHERE id=?""",
-                   (hashlib.sha256(token.encode()).hexdigest(), csrf, now + 86400, row["id"]))
-    return token, csrf
+        db.execute("UPDATE farmers SET claim_digest=NULL, claim_expires=NULL WHERE id=?", (row["id"],))
+        return issue_session(db, row["id"], 86400)
 
 
-def farmer(token: str | None) -> sqlite3.Row:
+def farmer(token: str | None) -> dict:
     if not token:
-        raise HTTPException(status_code=401, detail="Valida tu número para continuar")
+        raise HTTPException(status_code=401, detail="Inicia sesión para continuar")
     digest = hashlib.sha256(token.encode()).hexdigest()
     with connect() as db:
-        row = db.execute("SELECT * FROM farmers WHERE session_digest=? AND verified_at IS NOT NULL AND session_expires>=?",
-                         (digest, int(time.time()))).fetchone()
+        row = db.execute(
+            """SELECT f.*, s.csrf AS session_csrf FROM sessions s JOIN farmers f ON f.id = s.farmer_id
+               WHERE s.digest=? AND s.expires>=? AND f.verified_at IS NOT NULL""",
+            (digest, int(time.time())),
+        ).fetchone()
     if row is None:
         raise HTTPException(status_code=401, detail="Sesión no válida")
-    return row
+    account = dict(row)
+    account["csrf"] = account.pop("session_csrf")
+    return account
 
 
-def require_csrf(row: sqlite3.Row, value: str | None) -> None:
+def require_csrf(row: dict, value: str | None) -> None:
     if not value or not hmac.compare_digest(row["csrf"], value):
         raise HTTPException(status_code=403, detail="Protección de sesión inválida")
 
@@ -244,6 +273,17 @@ def _serialize_polygon(poly: list[list[float]] | None) -> str | None:
     return json.dumps(normalized) if normalized is not None else None
 
 
+def _normalize_planting(data: dict) -> tuple[str | None, int | None]:
+    raw_date = data.get("planting_date")
+    raw_month = data.get("planting_month")
+    if isinstance(raw_date, date):
+        return raw_date.isoformat(), raw_date.month
+    if isinstance(raw_date, str) and raw_date.strip():
+        parsed = date.fromisoformat(raw_date.strip()[:10])
+        return parsed.isoformat(), parsed.month
+    return None, raw_month
+
+
 def _row_to_parcel(row: sqlite3.Row) -> dict:
     item = dict(row)
     raw_poly = item.pop("polygon_json", None)
@@ -251,13 +291,19 @@ def _row_to_parcel(row: sqlite3.Row) -> dict:
         item["polygon"] = json.loads(raw_poly) if raw_poly else None
     except (TypeError, ValueError):
         item["polygon"] = None
+    if item.get("planting_date") and item.get("planting_month") is None:
+        try:
+            item["planting_month"] = date.fromisoformat(str(item["planting_date"])[:10]).month
+        except ValueError:
+            pass
+    item.setdefault("planting_date", None)
     return item
 
 
 def list_parcels(farmer_id: str) -> list[dict]:
     with connect() as db:
         return [_row_to_parcel(row) for row in db.execute(
-            "SELECT id,name,lat,lon,current_crop,irrigation,priority,soil_texture,has_livestock,area_ha,planting_month,polygon_json "
+            "SELECT id,name,lat,lon,current_crop,irrigation,priority,soil_texture,has_livestock,area_ha,planting_month,planting_date,polygon_json "
             "FROM parcels WHERE farmer_id=? ORDER BY rowid", (farmer_id,))]
 
 
@@ -266,6 +312,7 @@ def add_parcel(farmer_id: str, data: dict) -> dict:
         raise HTTPException(status_code=422, detail="Ponle un nombre a la parcela")
     normalized_poly = _normalize_polygon(data.get("polygon"))
     poly_json = json.dumps(normalized_poly) if normalized_poly is not None else None
+    planting_date_iso, planting_month = _normalize_planting(data)
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         count = db.execute("SELECT COUNT(*) FROM parcels WHERE farmer_id=?", (farmer_id,)).fetchone()[0]
@@ -273,15 +320,24 @@ def add_parcel(farmer_id: str, data: dict) -> dict:
             raise HTTPException(status_code=422, detail="Máximo 20 parcelas por cuenta")
         parcel_id = str(uuid4())
         db.execute("""INSERT INTO parcels(id,farmer_id,name,lat,lon,current_crop,irrigation,
-                      priority,soil_texture,has_livestock,area_ha,planting_month,polygon_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      priority,soil_texture,has_livestock,area_ha,planting_month,planting_date,polygon_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (parcel_id, farmer_id, data["name"].strip(), data["lat"], data["lon"],
                     data["current_crop"], data["irrigation"], data["priority"],
                     data["soil_texture"], int(data["has_livestock"]),
-                    data.get("area_ha"), data.get("planting_month"), poly_json))
-    return {"id": parcel_id, **{**data, "name": data["name"].strip(), "polygon": normalized_poly}}
+                    data.get("area_ha"), planting_month, planting_date_iso, poly_json))
+    return {
+        "id": parcel_id,
+        **{
+            **data,
+            "name": data["name"].strip(),
+            "planting_date": planting_date_iso,
+            "planting_month": planting_month,
+            "polygon": normalized_poly,
+        },
+    }
 
 
-def bot_config(row: sqlite3.Row) -> dict:
+def bot_config(row) -> dict:
     return {
         "preferred_channel": row["preferred_channel"],
         "telegram_handle": row["telegram_handle"],
@@ -315,6 +371,7 @@ def update_parcel(farmer_id: str, parcel_id: str, data: dict) -> dict:
         raise HTTPException(status_code=422, detail="Ponle un nombre a la parcela")
     normalized_poly = _normalize_polygon(data.get("polygon"))
     poly_json = json.dumps(normalized_poly) if normalized_poly is not None else None
+    planting_date_iso, planting_month = _normalize_planting(data)
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
@@ -326,7 +383,7 @@ def update_parcel(farmer_id: str, parcel_id: str, data: dict) -> dict:
         db.execute(
             """UPDATE parcels
                SET name=?, lat=?, lon=?, current_crop=?, irrigation=?, priority=?,
-                   soil_texture=?, has_livestock=?, area_ha=?, planting_month=?, polygon_json=?
+                   soil_texture=?, has_livestock=?, area_ha=?, planting_month=?, planting_date=?, polygon_json=?
                WHERE id=? AND farmer_id=?""",
             (
                 data["name"].strip(),
@@ -338,13 +395,23 @@ def update_parcel(farmer_id: str, parcel_id: str, data: dict) -> dict:
                 data["soil_texture"],
                 int(data["has_livestock"]),
                 data.get("area_ha"),
-                data.get("planting_month"),
+                planting_month,
+                planting_date_iso,
                 poly_json,
                 parcel_id,
                 farmer_id,
             ),
         )
-    return {"id": parcel_id, **{**data, "name": data["name"].strip(), "polygon": normalized_poly}}
+    return {
+        "id": parcel_id,
+        **{
+            **data,
+            "name": data["name"].strip(),
+            "planting_date": planting_date_iso,
+            "planting_month": planting_month,
+            "polygon": normalized_poly,
+        },
+    }
 
 
 def delete_parcel(farmer_id: str, parcel_id: str) -> None:
@@ -359,145 +426,102 @@ def delete_parcel(farmer_id: str, parcel_id: str) -> None:
         db.execute("DELETE FROM parcels WHERE id=? AND farmer_id=?", (parcel_id, farmer_id))
 
 
-def start_demo(data: dict) -> tuple[str, str]:
-    cfg = _normalize_bot_config(data)
-    name = str(data.get("name") or "María Quispe").strip()
-    if len(name) < 2:
-        name = "María Quispe"
+# Demo presets: one farming landscape per continent (NASA Space Apps is global). Every centre point was
+# checked on satellite imagery to fall inside a cultivated field (not a town). Crop, irrigation, soil and
+# planting month follow the typical local practice; they are illustrative, not farm records.
+DEMO_REGIONS: dict[str, list[dict]] = {
+    "andes": [  # South America · Peru (Andean highland + coastal irrigated valley)
+        {"name": "Lote Mantaro — Papa", "lat": -11.9658, "lon": -75.2744, "crop": "potato_continuous",
+         "irrigation": "rainfed", "priority": "soil_health", "soil": "loam", "livestock": True,
+         "area_ha": 2.5, "planting_month": 10},
+        {"name": "Valle Piura — Arroz", "lat": -5.1034, "lon": -80.5543, "crop": "rice_continuous",
+         "irrigation": "irrigated", "priority": "water", "soil": "clay", "livestock": False,
+         "area_ha": 4.0, "planting_month": 1},
+    ],
+    "great_plains": [  # North America · USA, Kansas
+        {"name": "Kansas — Trigo de invierno", "lat": 38.4968, "lon": -98.0100, "crop": "wheat_continuous",
+         "irrigation": "rainfed", "priority": "water", "soil": "loam", "livestock": False,
+         "area_ha": 16.0, "planting_month": 10},
+    ],
+    "mediterranean": [  # Europe · Spain, Andalusia
+        {"name": "Campiña de Sevilla — Trigo", "lat": 37.45, "lon": -5.65, "crop": "wheat_continuous",
+         "irrigation": "rainfed", "priority": "soil_health", "soil": "clay", "livestock": False,
+         "area_ha": 10.0, "planting_month": 11},
+    ],
+    "east_africa": [  # Africa · Kenya, Trans-Nzoia maize belt
+        {"name": "Kitale — Maíz", "lat": 1.05, "lon": 34.95, "crop": "maize_continuous",
+         "irrigation": "rainfed", "priority": "pest_disruption", "soil": "loam", "livestock": True,
+         "area_ha": 2.0, "planting_month": 3},
+    ],
+    "south_asia": [  # Asia · India, Punjab (kharif rice)
+        {"name": "Punjab — Arroz", "lat": 30.804, "lon": 75.6025, "crop": "rice_continuous",
+         "irrigation": "irrigated", "priority": "water", "soil": "loam", "livestock": False,
+         "area_ha": 3.0, "planting_month": 6},
+    ],
+    "australia": [  # Oceania · Australia, Darling Downs (Queensland)
+        {"name": "Darling Downs — Trigo", "lat": -27.60, "lon": 151.45, "crop": "wheat_continuous",
+         "irrigation": "rainfed", "priority": "forage_income", "soil": "clay", "livestock": True,
+         "area_ha": 20.0, "planting_month": 5},
+    ],
+}
 
-    phone = str(data.get("phone") or "").strip()
-    if cfg["preferred_channel"] == "telegram" and len(cfg["telegram_handle"]) >= 2:
-        identity = f"tg:{cfg['telegram_handle'].lower()}"
-        last4 = cfg["telegram_handle"][-4:]
-    elif PHONE.fullmatch(phone):
-        identity = phone
-        last4 = phone[-4:]
-    elif len(cfg["telegram_handle"]) >= 2:
-        identity = f"tg:{cfg['telegram_handle'].lower()}"
-        last4 = cfg["telegram_handle"][-4:]
-    else:
-        identity = "+51987654321"
-        last4 = "4321"
 
-    digest = hmac.new(_demo_verifier_key(), identity.encode(), hashlib.sha256).hexdigest()
-    now = int(time.time())
-    token = secrets.token_urlsafe(32)
-    csrf = secrets.token_urlsafe(24)
-    token_digest = hashlib.sha256(token.encode()).hexdigest()
+def _square_polygon(lat: float, lon: float, area_ha: float) -> list[list[float]]:
+    """Square [lat, lon] ring of `area_ha` centred on the point."""
+    half = math.sqrt(area_ha * 10000.0) / 2.0
+    dlat = half / 111132.0
+    dlon = half / (111320.0 * max(0.2, math.cos(math.radians(lat))))
+    return [
+        [round(lat + dlat, 6), round(lon - dlon, 6)],
+        [round(lat + dlat, 6), round(lon + dlon, 6)],
+        [round(lat - dlat, 6), round(lon + dlon, 6)],
+        [round(lat - dlat, 6), round(lon - dlon, 6)],
+    ]
 
+
+def demo_focus_name(region: str | None) -> str:
+    """Name of the parcel the UI should open after seeding `region`."""
+    return DEMO_REGIONS.get(region or "andes", DEMO_REGIONS["andes"])[0]["name"]
+
+
+def seed_demo(farmer_id: str, region: str | None) -> None:
+    """Add a demo region's preset parcels to an existing account (idempotent by parcel name)."""
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        existing = db.execute(
-            "SELECT id FROM farmers WHERE phone_digest=? ORDER BY verified_at DESC LIMIT 1",
-            (digest,),
-        ).fetchone()
-        if existing:
-            farmer_id = existing["id"]
-            db.execute(
-                """UPDATE farmers
-                   SET name=?, verified_at=?, session_digest=?, csrf=?, session_expires=?,
-                       challenge=NULL, challenge_expires=NULL, claim_digest=NULL, claim_expires=NULL,
-                       preferred_channel=?, telegram_handle=?, bot_language=?,
-                       bot_audience=?, alert_frequency=?, alerts_enabled=?
-                   WHERE id=?""",
-                (
-                    name,
-                    now,
-                    token_digest,
-                    csrf,
-                    now + 86400,
-                    cfg["preferred_channel"],
-                    cfg["telegram_handle"],
-                    cfg["bot_language"],
-                    cfg["bot_audience"],
-                    cfg["alert_frequency"],
-                    cfg["alerts_enabled"],
-                    farmer_id,
-                ),
-            )
-        else:
-            farmer_id = str(uuid4())
-            db.execute(
-                """INSERT INTO farmers(
-                       id, name, phone_digest, phone_last4, verified_at,
-                       session_digest, csrf, session_expires,
-                       preferred_channel, telegram_handle, bot_language,
-                       bot_audience, alert_frequency, alerts_enabled
-                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    farmer_id,
-                    name,
-                    digest,
-                    last4,
-                    now,
-                    token_digest,
-                    csrf,
-                    now + 86400,
-                    cfg["preferred_channel"],
-                    cfg["telegram_handle"],
-                    cfg["bot_language"],
-                    cfg["bot_audience"],
-                    cfg["alert_frequency"],
-                    cfg["alerts_enabled"],
-                ),
-            )
+        _seed_region(db, farmer_id, region)
 
-        if data.get("seed_parcels", True):
-            count = db.execute("SELECT COUNT(*) FROM parcels WHERE farmer_id=?", (farmer_id,)).fetchone()[0]
-            if count == 0:
-                mantaro_poly = _serialize_polygon([
-                    [-12.0644, -75.2057],
-                    [-12.0643, -75.2041],
-                    [-12.0656, -75.2040],
-                    [-12.0657, -75.2056],
-                ])
-                piura_poly = _serialize_polygon([
-                    [-5.1937, -80.6338],
-                    [-5.1936, -80.6318],
-                    [-5.1953, -80.6317],
-                    [-5.1954, -80.6337],
-                ])
-                demo_parcels = [
-                    (
-                        str(uuid4()),
-                        farmer_id,
-                        "Lote Mantaro — Papa",
-                        -12.065,
-                        -75.2049,
-                        "potato_continuous",
-                        "rainfed",
-                        "soil_health",
-                        "loam",
-                        1,
-                        2.5,
-                        10,
-                        mantaro_poly,
-                    ),
-                    (
-                        str(uuid4()),
-                        farmer_id,
-                        "Valle Piura — Arroz",
-                        -5.1945,
-                        -80.6328,
-                        "rice_continuous",
-                        "irrigated",
-                        "water",
-                        "clay",
-                        0,
-                        4.0,
-                        1,
-                        piura_poly,
-                    ),
-                ]
-                db.executemany(
-                    """INSERT INTO parcels(
-                           id, farmer_id, name, lat, lon, current_crop, irrigation,
-                           priority, soil_texture, has_livestock, area_ha, planting_month, polygon_json
-                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    demo_parcels,
-                )
 
-    return token, csrf
+def _seed_region(db: sqlite3.Connection, farmer_id: str, region: str | None) -> None:
+    preset = DEMO_REGIONS.get(region or "andes", DEMO_REGIONS["andes"])
+    existing = {row[0] for row in db.execute("SELECT name FROM parcels WHERE farmer_id=?", (farmer_id,))}
+    rows = [
+        (
+            str(uuid4()), farmer_id, p["name"], p["lat"], p["lon"], p["crop"], p["irrigation"],
+            p["priority"], p["soil"], int(p["livestock"]), p["area_ha"], p["planting_month"],
+            _serialize_polygon(_square_polygon(p["lat"], p["lon"], p["area_ha"])),
+        )
+        for p in preset
+        if p["name"] not in existing
+    ]
+    # Preset parcels created by an older demo keep their name but may sit on old coordinates
+    # (e.g. Mantaro inside Huancayo): move them to the checked farmland location.
+    db.executemany(
+        "UPDATE parcels SET lat=?, lon=?, polygon_json=?, area_ha=? WHERE farmer_id=? AND name=?",
+        [
+            (p["lat"], p["lon"], _serialize_polygon(_square_polygon(p["lat"], p["lon"], p["area_ha"])),
+             p["area_ha"], farmer_id, p["name"])
+            for p in preset
+            if p["name"] in existing
+        ],
+    )
+    if rows:
+        db.executemany(
+            """INSERT INTO parcels(
+                   id, farmer_id, name, lat, lon, current_crop, irrigation,
+                   priority, soil_texture, has_livestock, area_ha, planting_month, polygon_json
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            rows,
+        )
 
 
 def logout(token: str | None) -> None:
@@ -505,7 +529,4 @@ def logout(token: str | None) -> None:
         return
     digest = hashlib.sha256(token.encode()).hexdigest()
     with connect() as db:
-        db.execute(
-            "UPDATE farmers SET session_digest=NULL, csrf=NULL, session_expires=NULL WHERE session_digest=?",
-            (digest,),
-        )
+        db.execute("DELETE FROM sessions WHERE digest=?", (digest,))

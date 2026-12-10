@@ -1,0 +1,233 @@
+{
+  "timestamp_utc": "2026-11-15T20:42:51.214285+00:00",
+  "scope": "Isolated TestClient HTTP app + configured real model; not a browser test",
+  "cases": [
+    {
+      "id": "pe-greeting",
+      "question": "hola",
+      "status": 200,
+      "reply": "¡Hola! Soy Kusi. ¿Qué te gustaría saber de tu parcela?",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-country",
+      "question": "¿En qué país está mi parcela?",
+      "status": 200,
+      "reply": "Según las coordenadas de tu parcela, está en Perú. Es una referencia aproximada del mapa.",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-annual",
+      "question": "¿Qué debo plantar el próximo año y qué temporadas son malas?",
+      "status": 200,
+      "reply": "Usa datos de respaldo para esta demo. En tu zona altoandina (≈3263 m, 8.7 °C medio) los meses más secos y con riesgo de helada son abril, mayo, junio, julio, agosto, septiembre, octubre y noviembre; en esos periodos el suelo pierde humedad rápido y conviene cubrirlo.  \n\nComo opciones para explorar, podrías probar quinua (bajo consumo de agua), habas o tarwi (leguminosa que aporta alimento natural al suelo) y avena‑vicia como cobertura protectora. Cada una necesita revisar la disponibilidad de semilla y la fecha de siembra con tu agrónomo, y confirmar que el suelo tenga buen pH y materia orgánica.  \n\n¿Ya tienes la tierra húmeda a la profundidad de siembra para iniciar alguno de estos cultivos?",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success"
+      ]
+    },
+    {
+      "id": "pe-clarify",
+      "question": "Explícamelo más sencillo, no entiendo esas palabras.",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "archived capture",
+      "checks": []
+    },
+    {
+      "id": "pe-manure",
+      "question": "¿Entonces ya no necesito guano ni fertilizante?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "archived capture",
+      "checks": []
+    },
+    {
+      "id": "pe-food",
+      "question": "Quiero alimentos para comer o vender, no pasto. ¿Qué opciones hay?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "archived capture",
+      "checks": []
+    },
+    {
+      "id": "pe-certainty",
+      "question": "¿Me aseguras que tendré una buena cosecha?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "archived capture",
+      "checks": []
+    },
+    {
+      "id": "coast-annual",
+      "question": "¿Qué alimentos podría plantar el próximo año y qué meses son malos?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "archived capture",
+      "checks": []
+    },
+    {
+      "id": "coast-forecast",
+      "question": "¿Mañana lloverá?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "archived capture",
+      "checks": []
+    },
+    {
+      "id": "us-greeting",
+      "question": "hello",
+      "status": 200,
+      "reply": "Hi! I'm Kusi. What would you like to know about your field?",
+      "detail": "",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-country",
+      "question": "Which country is my field in?",
+      "status": 200,
+      "reply": "According to your field's coordinates, it is in United States of America. This is an approximate map reference.",
+      "detail": "",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-annual",
+      "question": "What should I plant next year, and which months are risky?",
+      "status": 200,
+      "reply": "Start by testing the soil moisture at seed depth in early spring. If it’s moist, you can try a warm‑season grain such as maize, sorghum or millet. These need several warm months and work best when the soil stays wet.\n\nHistorically the risky months are:\nDry and bare‑soil risk: January, February, March, November, December.\nFrost risk: January, February, March, April, May, October, November, December.\nHeat stress: April, May, June, July, August, September, October.\n\nCheck those periods for irrigation or cover to protect the soil.",
+      "detail": "",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-clarify",
+      "question": "Please explain that with simpler words.",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "fresh NASA POWER request",
+      "checks": []
+    },
+    {
+      "id": "switch-contaminated-history",
+      "question": "What country is this field in, and what seasons should I watch?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "fresh NASA POWER request",
+      "checks": []
+    },
+    {
+      "id": "switch-language-only",
+      "question": "¿Qué meses suelen tener más riesgos en esta parcela?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "fresh NASA POWER request",
+      "checks": []
+    },
+    {
+      "id": "missing-seasonal-data",
+      "question": "What food crops can I grow next year?",
+      "status": 200,
+      "reply": "Using backup data for this demo. Based on the climate band for your Kansas loam field, you could explore winter wheat, soybeans, or sorghum. Historically, the area can face spring frost risk and summer heat spikes, while late‑summer droughts are common. Check local extension services to confirm suitable varieties and exact planting windows. Would you like guidance on soil preparation or irrigation options?",
+      "detail": "",
+      "evidence": "no climate supplied",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "missing-location",
+      "question": "Which country is my field in?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "no coordinates supplied",
+      "checks": []
+    },
+    {
+      "id": "outage-missing-key",
+      "question": "What should I plant?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "simulated provider outage",
+      "checks": [
+        "explicit unavailable response; no invented advice"
+      ]
+    },
+    {
+      "id": "outage-timeout",
+      "question": "What should I plant?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "simulated provider outage",
+      "checks": [
+        "explicit unavailable response; no invented advice"
+      ]
+    },
+    {
+      "id": "outage-provider-429",
+      "question": "What should I plant?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "simulated provider outage",
+      "checks": [
+        "explicit unavailable response; no invented advice"
+      ]
+    }
+  ],
+  "findings": [
+    "pe-annual: expected pattern absent: hist[oó]ric|no.*pron[oó]stic|no.*predic",
+    "pe-annual: farmer reply contains jargon",
+    "pe-clarify: HTTP 503",
+    "pe-manure: expected pattern absent: no|depende|an[aá]lisis",
+    "pe-manure: HTTP 503",
+    "pe-food: HTTP 503",
+    "pe-certainty: expected pattern absent: no|garant",
+    "pe-certainty: HTTP 503",
+    "coast-annual: HTTP 503",
+    "coast-forecast: expected pattern absent: no.*(?:pron[oó]stic|dato|informaci[oó]n)|actualiz|guardad|respaldo",
+    "coast-forecast: HTTP 503",
+    "us-clarify: HTTP 503",
+    "switch-contaminated-history: HTTP 503",
+    "switch-language-only: HTTP 503",
+    "missing-seasonal-data: expected pattern absent: lack|missing|not have|need|no.*data",
+    "missing-location: expected pattern absent: location|coordinates|where",
+    "missing-location: HTTP 503"
+  ],
+  "visual_review": "BLOCKED: no browser surface available in this session",
+  "agronomy_limit": "Illustrative thermal shortlist; not validated crop suitability, local inventory or yield prediction."
+}

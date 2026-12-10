@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  Crosshair,
   MapPin,
   Pencil,
+  PenTool,
   Plus,
   RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
 import { tr } from '../i18n';
+import { buildProvisionalSquarePolygon, computePolygonAreaHa } from '../lib/parcelGeometry';
 import type {
   CropKey,
   IrrigationType,
@@ -22,8 +26,6 @@ import { Label } from './ui/label';
 
 interface ParcelPanelProps {
   language: Language;
-  profileName: string;
-  phoneLast4: string;
   parcels: Parcel[];
   focusedParcelId: string | null;
   selectedLat: number;
@@ -32,16 +34,41 @@ interface ParcelPanelProps {
   forceOpenNewForm?: number;
   pendingPolygon?: [number, number][] | null;
   pendingAreaHa?: number | null;
+  isEstimatedArea?: boolean;
   onSelectCoords: (lat: number, lon: number, zoom?: boolean) => void;
   onFocusParcel: (id: string) => void;
   onSaveParcel: (payload: Omit<Parcel, 'id'>) => Promise<void>;
   onUpdateParcel: (id: string, payload: Omit<Parcel, 'id'>) => Promise<void>;
   onDeleteParcel: (id: string) => Promise<void>;
+  onClearPendingPolygon?: () => void;
+  onRequestDrawPolygon?: () => void;
+  onRequestLocate?: () => void;
   onRunAnalysis: () => void;
 }
 
 const selectClass =
-  'flex h-9 w-full rounded-lg border border-[#e3e6e1] bg-white px-2.5 py-1.5 text-xs text-[#111813] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1b4332]';
+  'flex h-9 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+
+function getTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function monthFromIsoDate(isoDate: string): number | null {
+  const parts = isoDate.split('-');
+  if (parts.length !== 3) return null;
+  const month = Number(parts[1]);
+  return Number.isInteger(month) && month >= 1 && month <= 12 ? month : null;
+}
+
+function fallbackDateFromMonth(month: number | null | undefined): string {
+  if (!month || month < 1 || month > 12) return getTodayIsoDate();
+  const year = new Date().getFullYear();
+  return `${year}-${String(month).padStart(2, '0')}-01`;
+}
 
 function getRegionBadge(parcel: Parcel, language: Language): string | null {
   if (Math.abs(parcel.lat - -12.065) < 0.08 && Math.abs(parcel.lon - -75.2049) < 0.08) {
@@ -55,8 +82,6 @@ function getRegionBadge(parcel: Parcel, language: Language): string | null {
 
 export function ParcelPanel({
   language,
-  profileName,
-  phoneLast4,
   parcels,
   focusedParcelId,
   selectedLat,
@@ -65,28 +90,33 @@ export function ParcelPanel({
   forceOpenNewForm = 0,
   pendingPolygon = null,
   pendingAreaHa = null,
+  isEstimatedArea = false,
   onSelectCoords,
   onFocusParcel,
   onSaveParcel,
   onUpdateParcel,
   onDeleteParcel,
+  onClearPendingPolygon,
+  onRequestDrawPolygon,
+  onRequestLocate,
   onRunAnalysis,
 }: ParcelPanelProps) {
-  const [showNewForm, setShowNewForm] = useState(() => parcels.length === 0);
+  const [showNewForm, setShowNewForm] = useState(false);
   const [editingParcelId, setEditingParcelId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [parcelName, setParcelName] = useState('');
-  const [currentCrop, setCurrentCrop] = useState<CropKey>('maize_continuous');
+  const [currentCrop, setCurrentCrop] = useState<CropKey>('potato_continuous');
   const [irrigation, setIrrigation] = useState<IrrigationType>('rainfed');
   const [soilTexture, setSoilTexture] = useState<SoilTextureType>('unknown');
   const [priority, setPriority] = useState<PriorityType>('water');
   const [hasLivestock, setHasLivestock] = useState(false);
-  const [areaHa, setAreaHa] = useState('');
-  const [plantingMonth, setPlantingMonth] = useState('');
+  const [areaHa, setAreaHa] = useState('1.0');
+  const [plantingDate, setPlantingDate] = useState(() => getTodayIsoDate());
   const [saving, setSaving] = useState(false);
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const lastForceTriggerRef = useRef(forceOpenNewForm);
 
   const cropShortLabels: Record<CropKey, string> = {
     maize_continuous: tr(language, 'Maíz', 'Maize'),
@@ -94,32 +124,54 @@ export function ParcelPanel({
     wheat_continuous: tr(language, 'Trigo', 'Wheat'),
     rice_continuous: tr(language, 'Arroz', 'Rice'),
     mixed_vegetables: tr(language, 'Hortalizas', 'Vegetables'),
+    quinoa_andina: tr(language, 'Quinua andina', 'Andean quinoa'),
+    legume_rotation: tr(language, 'Leguminosas', 'Legumes'),
+    root_crops: tr(language, 'Raíces y remolacha', 'Root crops'),
+    tomato_solanaceae: tr(language, 'Tomate', 'Tomato'),
+    cucurbits: tr(language, 'Zapallo y sandía', 'Squash and watermelon'),
+    forage_grass: tr(language, 'Forrajes y pastos', 'Forage grasses'),
+    agroforestry_fruit: tr(language, 'Frutales agroforestales', 'Agroforestry fruit'),
+
   };
 
-  function resetFormFields() {
-    setParcelName('');
-    setCurrentCrop('maize_continuous');
+  function defaultParcelName(): string {
+    return tr(language, `Parcela ${parcels.length + 1}`, `Field ${parcels.length + 1}`);
+  }
+
+  function resetFormFields(nextArea?: number | null) {
+    setParcelName(defaultParcelName());
+    setCurrentCrop('potato_continuous');
     setIrrigation('rainfed');
     setSoilTexture('unknown');
     setPriority('water');
     setHasLivestock(false);
-    setAreaHa('');
-    setPlantingMonth('');
+    setAreaHa(nextArea && nextArea > 0 ? String(nextArea) : '1.0');
+    setPlantingDate(getTodayIsoDate());
   }
 
   useEffect(() => {
-    if (forceOpenNewForm > 0) {
-      setEditingParcelId(null);
-      resetFormFields();
-      if (pendingAreaHa && pendingAreaHa > 0) {
-        setAreaHa(String(pendingAreaHa));
+    if (forceOpenNewForm > 0 && forceOpenNewForm !== lastForceTriggerRef.current) {
+      lastForceTriggerRef.current = forceOpenNewForm;
+      if (editingParcelId) {
+        if (pendingAreaHa && pendingAreaHa > 0) {
+          setAreaHa(String(pendingAreaHa));
+        }
+        setShowNewForm(true);
+      } else {
+        resetFormFields(pendingAreaHa);
+        setShowNewForm(true);
       }
-      setShowNewForm(true);
       window.setTimeout(() => {
         nameInputRef.current?.focus();
       }, 60);
     }
-  }, [forceOpenNewForm, pendingAreaHa]);
+  }, [forceOpenNewForm, pendingAreaHa, editingParcelId]);
+
+  useEffect(() => {
+    if (pendingPolygon && pendingPolygon.length >= 3 && pendingAreaHa && pendingAreaHa > 0) {
+      setAreaHa(String(pendingAreaHa));
+    }
+  }, [pendingPolygon, pendingAreaHa]);
 
   function startNewParcel() {
     if (showNewForm && !editingParcelId) {
@@ -127,14 +179,12 @@ export function ParcelPanel({
       return;
     }
     setEditingParcelId(null);
-    resetFormFields();
-    if (pendingAreaHa && pendingAreaHa > 0) {
-      setAreaHa(String(pendingAreaHa));
-    }
+    resetFormFields(pendingAreaHa);
     setShowNewForm(true);
   }
 
   function startEditParcel(parcel: Parcel) {
+    onClearPendingPolygon?.();
     setEditingParcelId(parcel.id);
     setParcelName(parcel.name);
     setCurrentCrop(parcel.current_crop);
@@ -142,14 +192,21 @@ export function ParcelPanel({
     setSoilTexture(parcel.soil_texture);
     setPriority(parcel.priority);
     setHasLivestock(Boolean(parcel.has_livestock));
-    setAreaHa(parcel.area_ha ? String(parcel.area_ha) : '');
-    setPlantingMonth(parcel.planting_month ? String(parcel.planting_month) : '');
+    const resolvedArea =
+      parcel.area_ha && parcel.area_ha > 0
+        ? parcel.area_ha
+        : parcel.polygon && parcel.polygon.length >= 3
+          ? computePolygonAreaHa(parcel.polygon)
+          : 1.0;
+    setAreaHa(String(resolvedArea));
+    setPlantingDate(parcel.planting_date || fallbackDateFromMonth(parcel.planting_month));
     onSelectCoords(parcel.lat, parcel.lon, true);
     setShowNewForm(true);
   }
 
   function cancelForm() {
     setEditingParcelId(null);
+    onClearPendingPolygon?.();
     resetFormFields();
     setShowNewForm(false);
   }
@@ -158,13 +215,28 @@ export function ParcelPanel({
     e.preventDefault();
     setSaving(true);
     try {
-      const parsedArea = areaHa.trim() ? Number(areaHa) : null;
-      const parsedMonth = plantingMonth ? Number(plantingMonth) : null;
+      const parsedAreaRaw = areaHa.trim() ? Number(areaHa) : 1.0;
+      const safeArea =
+        Number.isFinite(parsedAreaRaw) && parsedAreaRaw >= 0.01 ? parsedAreaRaw : 1.0;
+      const resolvedDate = plantingDate.trim() || null;
+      const derivedMonth = resolvedDate ? monthFromIsoDate(resolvedDate) : null;
       const existingParcel = editingParcelId
         ? parcels.find((p) => p.id === editingParcelId)
         : undefined;
+
+      let resolvedPolygon: [number, number][] | null;
+      if (pendingPolygon && pendingPolygon.length >= 3) {
+        resolvedPolygon = isEstimatedArea
+          ? buildProvisionalSquarePolygon(selectedLat, selectedLon, safeArea)
+          : pendingPolygon;
+      } else if (editingParcelId) {
+        resolvedPolygon = existingParcel?.polygon ?? null;
+      } else {
+        resolvedPolygon = buildProvisionalSquarePolygon(selectedLat, selectedLon, safeArea);
+      }
+
       const payload: Omit<Parcel, 'id'> = {
-        name: parcelName.trim(),
+        name: parcelName.trim() || defaultParcelName(),
         lat: selectedLat,
         lon: selectedLon,
         current_crop: currentCrop,
@@ -172,9 +244,10 @@ export function ParcelPanel({
         soil_texture: soilTexture,
         priority,
         has_livestock: hasLivestock,
-        area_ha: parsedArea && Number.isFinite(parsedArea) ? parsedArea : null,
-        planting_month: parsedMonth && Number.isInteger(parsedMonth) ? parsedMonth : null,
-        polygon: editingParcelId ? (existingParcel?.polygon ?? null) : (pendingPolygon ?? null),
+        area_ha: safeArea,
+        planting_date: resolvedDate,
+        planting_month: derivedMonth,
+        polygon: resolvedPolygon,
       };
       if (editingParcelId) {
         await onUpdateParcel(editingParcelId, payload);
@@ -182,6 +255,7 @@ export function ParcelPanel({
         await onSaveParcel(payload);
       }
       setEditingParcelId(null);
+      onClearPendingPolygon?.();
       resetFormFields();
       setShowNewForm(false);
     } finally {
@@ -189,222 +263,261 @@ export function ParcelPanel({
     }
   }
 
-  const formOpen = showNewForm || parcels.length === 0;
+  const editingParcel = editingParcelId
+    ? parcels.find((p) => p.id === editingParcelId) ?? null
+    : null;
+  const hasMeasuredPolygon = Boolean(
+    (pendingPolygon && pendingPolygon.length >= 3 && !isEstimatedArea) ||
+      (!pendingPolygon && editingParcel?.polygon && editingParcel.polygon.length >= 3),
+  );
+  const showEstimatedNotice = !hasMeasuredPolygon && (isEstimatedArea || !editingParcelId);
 
   return (
     <section
       id="workspaceControls"
-      aria-label={tr(language, 'Selector de parcela', 'Field selector')}
-      className="rounded-xl border border-[#e3e6e1] bg-white p-4 space-y-3"
+      aria-label={tr(language, 'Selector y registro de parcela', 'Field selector and form')}
+      className="rounded-xl border border-border bg-surface p-4 space-y-3"
     >
-      <div className="min-w-0 space-y-2">
+      <div className="min-w-0 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-[#111813] sm:text-sm">
-              {tr(language, 'Elige tu parcela', 'Select your field')}
+            <span className="text-xs font-bold text-fg sm:text-sm">
+              {tr(language, 'Tus parcelas', 'Your fields')}
             </span>
-            <span className="font-mono text-xs text-[#475569]">
-              {profileName} · •••• {phoneLast4} ({parcels.length}/20)
+            <span className="rounded-md border border-border bg-surface-2 px-2 py-0.5 font-mono text-xs font-semibold text-muted tabular-nums">
+              {parcels.length}/20
             </span>
             {parcelStatus && (
-              <span className="rounded bg-[#fafaf8] px-2 py-0.5 text-xs font-medium text-[#1b4332]" role="status">
+              <span
+                className="rounded bg-surface-2 px-2 py-0.5 text-xs font-medium text-accent"
+                role="status"
+              >
                 {parcelStatus}
               </span>
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onRunAnalysis}
-            disabled={!focusedParcelId}
-            className="inline-flex items-center gap-1 rounded-md border border-[#e3e6e1] bg-[#fafaf8] px-2.5 py-1 text-xs font-semibold text-[#1b4332] hover:bg-[#e6f4ea] disabled:opacity-40 cursor-pointer"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>{tr(language, 'Actualizar análisis NASA', 'Refresh NASA analysis')}</span>
-          </button>
+          {parcels.length > 0 && (
+            <button
+              type="button"
+              onClick={onRunAnalysis}
+              disabled={!focusedParcelId}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2 px-2.5 py-1 text-xs font-semibold text-accent hover:bg-accent-soft disabled:opacity-40 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{tr(language, 'Actualizar análisis NASA', 'Refresh NASA analysis')}</span>
+            </button>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2" aria-label={tr(language, 'Tus campos', 'Your fields')}>
-          {parcels.map((parcel) => {
-            const isFocused = parcel.id === focusedParcelId;
-            const confirmingDelete = confirmDeleteId === parcel.id;
-            const regionBadge = getRegionBadge(parcel, language);
-
-            return (
-              <div
-                key={parcel.id}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 transition-colors ${
-                  isFocused
-                    ? 'border-[#1b4332] bg-[#e6f4ea]'
-                    : 'border-[#e3e6e1] bg-[#fafaf8] hover:bg-[#f0f2ee]'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmDeleteId(null);
-                    onFocusParcel(parcel.id);
-                  }}
-                  aria-pressed={isFocused}
-                  className="flex flex-wrap items-center gap-1.5 text-left cursor-pointer"
-                >
-                  <MapPin
-                    className={`h-4 w-4 shrink-0 ${
-                      isFocused ? 'text-[#1b4332]' : 'text-[#475569]'
-                    }`}
-                  />
-                  <span
-                    className={`text-xs sm:text-sm ${
-                      isFocused ? 'font-bold text-[#143326]' : 'font-semibold text-[#111813]'
-                    }`}
-                  >
-                    {parcel.name}
-                  </span>
-                  {regionBadge && (
-                    <span className="rounded bg-white px-1.5 py-0.5 text-xs font-semibold text-[#1b4332]">
-                      {regionBadge}
-                    </span>
-                  )}
-                  <span className="font-mono text-xs text-[#475569]">
-                    · {cropShortLabels[parcel.current_crop]}
-                    {parcel.area_ha ? ` · ${parcel.area_ha} ha` : ''}
-                    {parcel.has_livestock ? tr(language, ' + ganado', ' + livestock') : ''}
-                  </span>
-                </button>
-
-                {confirmingDelete ? (
-                  <div className="ml-1 flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmDeleteId(null);
-                        void onDeleteParcel(parcel.id);
-                      }}
-                      className="rounded bg-[#b91c1c] px-2 py-0.5 text-xs font-semibold text-white hover:bg-[#991b1b] cursor-pointer"
-                    >
-                      {tr(language, 'Borrar', 'Delete')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(null)}
-                      aria-label={tr(language, 'Cancelar borrado', 'Cancel delete')}
-                      className="rounded border border-[#e3e6e1] bg-white p-1 text-[#475569] hover:text-[#111813] cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="ml-1 flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      title={tr(language, 'Editar campo', 'Edit field')}
-                      aria-label={tr(language, `Editar ${parcel.name}`, `Edit ${parcel.name}`)}
-                      onClick={() => startEditParcel(parcel)}
-                      className="rounded p-1 text-[#475569] hover:bg-white/80 hover:text-[#111813] cursor-pointer"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title={tr(language, 'Eliminar campo', 'Delete field')}
-                      aria-label={tr(language, `Eliminar ${parcel.name}`, `Delete ${parcel.name}`)}
-                      onClick={() => setConfirmDeleteId(parcel.id)}
-                      className="rounded p-1 text-[#475569] hover:bg-[#fee2e2] hover:text-[#b91c1c] cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+        {/* Zero-parcel Map-First CTA bar */}
+        {parcels.length === 0 && !showNewForm && (
+          <div className="flex flex-col gap-3 rounded-xl border border-dashed border-primary/40/35 bg-surface-2 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-0.5">
+              <p className="text-sm font-bold text-fg">
+                {tr(
+                  language,
+                  'Empieza ubicando o dibujando tu parcela en el mapa',
+                  'Start by locating or drawing your field on the map',
                 )}
-              </div>
-            );
-          })}
-
-          <button
-            type="button"
-            onClick={startNewParcel}
-            disabled={parcels.length >= 20 && !editingParcelId}
-            className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#1b4332]/45 bg-white px-3 py-1.5 text-xs font-semibold text-[#1b4332] hover:bg-[#e6f4ea] disabled:opacity-50 cursor-pointer sm:text-sm"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{tr(language, 'Nuevo campo', 'New field')}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Expandable drawer for creating / editing a field */}
-      {formOpen && (
-        <form onSubmit={handleSave} className="mt-2 space-y-3 border-t border-[#e3e6e1] pt-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-xs font-bold text-[#111813] sm:text-sm">
-                {editingParcelId
-                  ? tr(language, 'Editar campo seleccionado', 'Edit selected field')
-                  : tr(language, 'Registrar nuevo campo', 'Register new field')}
-              </h3>
-              <span className="rounded border border-[#e3e6e1] bg-[#fafaf8] px-2 py-0.5 font-mono text-xs text-[#1b4332] tabular-nums">
-                {selectedLat.toFixed(4)}, {selectedLon.toFixed(4)}
-              </span>
+              </p>
+              <p className="text-xs text-muted">
+                {tr(
+                  language,
+                  'Traza los linderos reales sobre el satélite o usa tu GPS para calcular agua, suelo y gemelo 3D.',
+                  'Trace your field boundary on satellite view or use GPS to compute water, soil, and the 3D twin.',
+                )}
+              </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {!editingParcelId && (
-                <>
-                  <span className="text-xs text-[#475569]">
-                    {tr(language, 'Ejemplos:', 'Examples:')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectCoords(-12.065, -75.2049, true);
-                      setParcelName('Lote Mantaro — Papa');
-                      setCurrentCrop('potato_continuous');
-                      setIrrigation('rainfed');
-                      setSoilTexture('loam');
-                      setPriority('soil_health');
-                      setHasLivestock(true);
-                      setAreaHa('2.5');
-                      setPlantingMonth('10');
-                    }}
-                    className="rounded border border-[#e3e6e1] bg-[#fafaf8] px-2.5 py-1 text-xs font-medium text-[#111813] hover:bg-[#e6f4ea] cursor-pointer"
-                  >
-                    Mantaro (Sierra · Papa)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectCoords(-5.1945, -80.6328, true);
-                      setParcelName('Valle Piura — Arroz');
-                      setCurrentCrop('rice_continuous');
-                      setIrrigation('irrigated');
-                      setSoilTexture('clay');
-                      setPriority('water');
-                      setHasLivestock(false);
-                      setAreaHa('4.0');
-                      setPlantingMonth('1');
-                    }}
-                    className="rounded border border-[#e3e6e1] bg-[#fafaf8] px-2.5 py-1 text-xs font-medium text-[#111813] hover:bg-[#e6f4ea] cursor-pointer"
-                  >
-                    Piura (Costa · Arroz)
-                  </button>
-                </>
+            <div className="flex flex-wrap items-center gap-2">
+              {onRequestDrawPolygon && (
+                <Button type="button" size="sm" onClick={onRequestDrawPolygon}>
+                  <PenTool className="h-3.5 w-3.5" />
+                  <span>{tr(language, 'Dibuja tu parcela', 'Draw your field')}</span>
+                </Button>
               )}
+              {onRequestLocate && (
+                <Button type="button" size="sm" variant="outline" onClick={onRequestLocate}>
+                  <Crosshair className="h-3.5 w-3.5" />
+                  <span>{tr(language, 'Usar mi ubicación', 'Use my location')}</span>
+                </Button>
+              )}
+              <Button type="button" size="sm" variant="ghost" onClick={startNewParcel}>
+                <Plus className="h-3.5 w-3.5" />
+                <span>{tr(language, 'Ingresar datos', 'Enter details')}</span>
+              </Button>
+            </div>
+          </div>
+        )}
 
-              {parcels.length > 0 && (
+        {/* Saved fields chips */}
+        {parcels.length > 0 && (
+          <div
+            className="flex flex-wrap items-center gap-2"
+            aria-label={tr(language, 'Tus campos', 'Your fields')}
+          >
+            {parcels.map((parcel) => {
+              const isFocused = parcel.id === focusedParcelId;
+              const confirmingDelete = confirmDeleteId === parcel.id;
+              const regionBadge = getRegionBadge(parcel, language);
+
+              return (
+                <div
+                  key={parcel.id}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 transition-colors ${
+                    isFocused
+                      ? 'border-primary/40 bg-accent-soft'
+                      : 'border-border bg-surface-2 hover:bg-surface-2'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteId(null);
+                      onFocusParcel(parcel.id);
+                    }}
+                    aria-pressed={isFocused}
+                    className="flex flex-wrap items-center gap-1.5 text-left cursor-pointer"
+                  >
+                    <MapPin
+                      className={`h-4 w-4 shrink-0 ${
+                        isFocused ? 'text-accent' : 'text-muted'
+                      }`}
+                    />
+                    <span
+                      className={`text-xs sm:text-sm ${
+                        isFocused ? 'font-bold text-fg' : 'font-semibold text-fg'
+                      }`}
+                    >
+                      {parcel.name}
+                    </span>
+                    {regionBadge && (
+                      <span className="rounded bg-surface px-1.5 py-0.5 text-xs font-semibold text-accent">
+                        {regionBadge}
+                      </span>
+                    )}
+                    <span className="font-mono text-xs text-muted">
+                      · {cropShortLabels[parcel.current_crop]}
+                      {parcel.area_ha ? ` · ${parcel.area_ha} ha` : ''}
+                      {parcel.planting_date ? ` · ${parcel.planting_date}` : ''}
+                    </span>
+                  </button>
+
+                  {confirmingDelete ? (
+                    <div className="ml-1 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          void onDeleteParcel(parcel.id);
+                        }}
+                        className="rounded bg-danger px-2 py-0.5 text-xs font-semibold text-bg hover:bg-danger cursor-pointer"
+                      >
+                        {tr(language, 'Borrar', 'Delete')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        aria-label={tr(language, 'Cancelar borrado', 'Cancel delete')}
+                        className="rounded border border-border bg-surface p-1 text-muted hover:text-fg cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="ml-1 flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        title={tr(language, 'Editar campo', 'Edit field')}
+                        aria-label={tr(language, `Editar ${parcel.name}`, `Edit ${parcel.name}`)}
+                        onClick={() => startEditParcel(parcel)}
+                        className="rounded p-1 text-muted hover:bg-surface/80 hover:text-fg cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title={tr(language, 'Eliminar campo', 'Delete field')}
+                        aria-label={tr(language, `Eliminar ${parcel.name}`, `Delete ${parcel.name}`)}
+                        onClick={() => setConfirmDeleteId(parcel.id)}
+                        className="rounded p-1 text-muted hover:bg-danger-soft hover:text-danger cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={startNewParcel}
+              disabled={parcels.length >= 20 && !editingParcelId}
+              className="inline-flex items-center gap-1 rounded-lg border border-dashed border-primary/40/45 bg-surface px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent-soft disabled:opacity-50 cursor-pointer sm:text-sm"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{tr(language, 'Nuevo campo', 'New field')}</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Minimal Form Drawer */}
+      {showNewForm && (
+        <form onSubmit={handleSave} className="mt-2 space-y-3 border-t border-border pt-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-xs font-bold text-fg sm:text-sm">
+                {editingParcelId
+                  ? tr(language, 'Editar parcela', 'Edit field')
+                  : tr(language, 'Completar datos de tu parcela', 'Complete your field details')}
+              </h3>
+              <span className="rounded border border-border bg-surface-2 px-2 py-0.5 font-mono text-xs text-accent tabular-nums">
+                {selectedLat.toFixed(4)}, {selectedLon.toFixed(4)}
+              </span>
+              {showEstimatedNotice && (
+                <span className="rounded bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn">
+                  {tr(language, 'Área estimada (~1 ha) · editable', 'Estimated area (~1 ha) · editable')}
+                </span>
+              )}
+              {hasMeasuredPolygon && (
+                <span className="rounded bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">
+                  {tr(language, 'Área calculada desde polígono', 'Area measured from polygon')}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {onRequestDrawPolygon && (
                 <button
                   type="button"
-                  onClick={cancelForm}
-                  className="ml-2 text-xs font-semibold text-[#475569] hover:text-[#111813] cursor-pointer"
+                  onClick={onRequestDrawPolygon}
+                  className="inline-flex items-center gap-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs font-semibold text-accent hover:bg-accent-soft cursor-pointer"
                 >
-                  {tr(language, 'Cerrar', 'Close')}
+                  <PenTool className="h-3 w-3" />
+                  <span>
+                    {hasMeasuredPolygon || editingParcelId
+                      ? tr(language, 'Redibujar linderos', 'Redraw boundary')
+                      : tr(language, 'Dibujar en mapa', 'Draw on map')}
+                  </span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={cancelForm}
+                className="text-xs font-semibold text-muted hover:text-fg cursor-pointer"
+              >
+                {tr(language, 'Cerrar', 'Close')}
+              </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7">
-            <div className="sm:col-span-2">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+            <div>
               <Label htmlFor="parcelName" className="text-xs">
-                {tr(language, 'Nombre del campo', 'Field name')}
+                {tr(language, 'Nombre de la parcela', 'Field name')}
               </Label>
               <Input
                 ref={nameInputRef}
@@ -415,13 +528,13 @@ export function ParcelPanel({
                 className="h-9 text-xs"
                 value={parcelName}
                 onChange={(e) => setParcelName(e.target.value)}
-                placeholder={tr(language, 'Ej. Potrero Norte', 'E.g. North pasture')}
+                placeholder={defaultParcelName()}
               />
             </div>
 
             <div>
               <Label htmlFor="currentCrop" className="text-xs">
-                {tr(language, 'Qué tiene ahora', 'Current crop')}
+                {tr(language, 'Semilla / cultivo', 'Seed / crop')}
               </Label>
               <select
                 id="currentCrop"
@@ -429,17 +542,39 @@ export function ParcelPanel({
                 value={currentCrop}
                 onChange={(e) => setCurrentCrop(e.target.value as CropKey)}
               >
-                <option value="maize_continuous">{tr(language, 'Maíz continuo', 'Maize')}</option>
-                <option value="potato_continuous">{tr(language, 'Papa continua', 'Potato')}</option>
+                <option value="potato_continuous">{tr(language, 'Papa', 'Potato')}</option>
+                <option value="maize_continuous">{tr(language, 'Maíz', 'Maize')}</option>
                 <option value="wheat_continuous">{tr(language, 'Trigo / cereal', 'Wheat')}</option>
-                <option value="rice_continuous">{tr(language, 'Arroz continuo', 'Rice')}</option>
+                <option value="rice_continuous">{tr(language, 'Arroz', 'Rice')}</option>
                 <option value="mixed_vegetables">{tr(language, 'Hortalizas', 'Vegetables')}</option>
+                <option value="quinoa_andina">{tr(language, 'Quinua andina', 'Andean quinoa')}</option>
+                <option value="legume_rotation">{tr(language, 'Leguminosas', 'Legumes')}</option>
+                <option value="root_crops">{tr(language, 'Raíces y remolacha', 'Root crops')}</option>
+                <option value="tomato_solanaceae">{tr(language, 'Tomate', 'Tomato')}</option>
+                <option value="cucurbits">{tr(language, 'Zapallo y sandía', 'Squash and watermelon')}</option>
+                <option value="forage_grass">{tr(language, 'Forrajes y pastos', 'Forage grasses')}</option>
+                <option value="agroforestry_fruit">{tr(language, 'Frutales agroforestales', 'Agroforestry fruit')}</option>
+
               </select>
             </div>
 
             <div>
+              <Label htmlFor="plantingDate" className="text-xs">
+                {tr(language, 'Fecha de siembra', 'Planting date')}
+              </Label>
+              <Input
+                id="plantingDate"
+                required
+                type="date"
+                className="h-9 text-xs"
+                value={plantingDate}
+                onChange={(e) => setPlantingDate(e.target.value)}
+              />
+            </div>
+
+            <div>
               <Label htmlFor="irrigation" className="text-xs">
-                {tr(language, 'Riego', 'Irrigation')}
+                {tr(language, 'Riego continuo', 'Irrigation')}
               </Label>
               <select
                 id="irrigation"
@@ -447,110 +582,105 @@ export function ParcelPanel({
                 value={irrigation}
                 onChange={(e) => setIrrigation(e.target.value as IrrigationType)}
               >
-                <option value="rainfed">{tr(language, 'Solo lluvia', 'Rainfed')}</option>
-                <option value="limited">{tr(language, 'Poco riego', 'Limited')}</option>
-                <option value="irrigated">{tr(language, 'Con riego', 'Irrigated')}</option>
-              </select>
-            </div>
-
-            <div>
-              <Label htmlFor="soilTexture" className="text-xs">
-                {tr(language, 'Tipo de tierra', 'Soil type')}
-              </Label>
-              <select
-                id="soilTexture"
-                className={selectClass}
-                value={soilTexture}
-                onChange={(e) => setSoilTexture(e.target.value as SoilTextureType)}
-              >
-                <option value="unknown">{tr(language, 'No sé', 'Unknown')}</option>
-                <option value="loam">{tr(language, 'Franca', 'Loam')}</option>
-                <option value="sandy">{tr(language, 'Arenosa', 'Sandy')}</option>
-                <option value="clay">{tr(language, 'Arcillosa', 'Clay')}</option>
-              </select>
-            </div>
-
-            <div>
-              <Label htmlFor="priority" className="text-xs">
-                {tr(language, 'Prioridad', 'Priority')}
-              </Label>
-              <select
-                id="priority"
-                className={selectClass}
-                value={priority}
-                onChange={(e) => setPriority(e.target.value as PriorityType)}
-              >
-                <option value="forage_income">{tr(language, 'Pasto / Forraje', 'Pasture / Forage')}</option>
-                <option value="water">{tr(language, 'Ahorrar agua', 'Save water')}</option>
-                <option value="soil_health">{tr(language, 'Cuidar suelo', 'Soil health')}</option>
-                <option value="pest_disruption">{tr(language, 'Menos plagas', 'Fewer pests')}</option>
+                <option value="irrigated">
+                  {tr(language, 'Sí, riego continuo', 'Yes, continuous irrigation')}
+                </option>
+                <option value="rainfed">{tr(language, 'Solo lluvia', 'Rainfed only')}</option>
+                <option value="limited">
+                  {tr(language, 'Riego ocasional', 'Occasional irrigation')}
+                </option>
               </select>
             </div>
 
             <div>
               <Label htmlFor="areaHa" className="text-xs">
-                {tr(language, 'Hectáreas (opc.)', 'Hectares (opt.)')}
+                {hasMeasuredPolygon
+                  ? tr(language, 'Área del polígono (ha)', 'Polygon area (ha)')
+                  : tr(language, 'Área estimada (ha)', 'Estimated area (ha)')}
               </Label>
               <Input
                 id="areaHa"
                 type="number"
                 min={0.01}
                 max={100000}
-                step="0.1"
-                className="h-9 text-xs"
+                step="any"
+                readOnly={hasMeasuredPolygon}
+                className={`h-9 text-xs tabular-nums ${hasMeasuredPolygon ? 'bg-surface-2 text-muted' : ''}`}
                 value={areaHa}
                 onChange={(e) => setAreaHa(e.target.value)}
-                placeholder="2.5"
+                placeholder="1.0"
               />
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex flex-wrap items-center gap-4">
-              <div className="flex items-center gap-2">
-                <Label htmlFor="plantingMonth" className="text-xs whitespace-nowrap">
-                  {tr(language, 'Mes de siembra:', 'Planting month:')}
-                </Label>
-                <select
-                  id="plantingMonth"
-                  className="h-8 rounded-lg border border-[#e3e6e1] bg-white px-2 text-xs text-[#111813]"
-                  value={plantingMonth}
-                  onChange={(e) => setPlantingMonth(e.target.value)}
-                >
-                  <option value="">{tr(language, 'Opcional', 'Optional')}</option>
-                  {Array.from({ length: 12 }, (_, idx) => (
-                    <option key={idx + 1} value={String(idx + 1)}>
-                      {new Date(2024, idx, 1).toLocaleString(
-                        language === 'en' ? 'en-US' : 'es-PE',
-                        { month: 'short' },
-                      )}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <details className="group rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 font-semibold text-fg hover:text-fg">
+                <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+                <span>{tr(language, 'Ajustes opcionales', 'Optional settings')}</span>
+              </summary>
+              <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div>
+                  <Label htmlFor="soilTexture" className="text-xs">
+                    {tr(language, 'Tipo de tierra', 'Soil type')}
+                  </Label>
+                  <select
+                    id="soilTexture"
+                    className={selectClass}
+                    value={soilTexture}
+                    onChange={(e) => setSoilTexture(e.target.value as SoilTextureType)}
+                  >
+                    <option value="unknown">{tr(language, 'No sé', 'Unknown')}</option>
+                    <option value="loam">{tr(language, 'Franca', 'Loam')}</option>
+                    <option value="sandy">{tr(language, 'Arenosa', 'Sandy')}</option>
+                    <option value="clay">{tr(language, 'Arcillosa', 'Clay')}</option>
+                  </select>
+                </div>
 
-              <label
-                htmlFor="hasLivestock"
-                className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#111813]"
-              >
-                <input
-                  type="checkbox"
-                  id="hasLivestock"
-                  className="h-3.5 w-3.5 rounded border-[#e3e6e1] accent-[#1b4332]"
-                  checked={hasLivestock}
-                  onChange={(e) => setHasLivestock(e.target.checked)}
-                />
-                <span>
-                  {tr(language, 'Tengo ganado (necesito pasto / forraje)', 'I raise livestock (forage needed)')}
-                </span>
-              </label>
-            </div>
+                <div>
+                  <Label htmlFor="priority" className="text-xs">
+                    {tr(language, 'Prioridad', 'Priority')}
+                  </Label>
+                  <select
+                    id="priority"
+                    className={selectClass}
+                    value={priority}
+                    onChange={(e) => setPriority(e.target.value as PriorityType)}
+                  >
+                    <option value="water">{tr(language, 'Ahorrar agua', 'Save water')}</option>
+                    <option value="soil_health">{tr(language, 'Cuidar suelo', 'Soil health')}</option>
+                    <option value="pest_disruption">{tr(language, 'Menos plagas', 'Fewer pests')}</option>
+                    <option value="forage_income">
+                      {tr(language, 'Pasto / Forraje', 'Pasture / Forage')}
+                    </option>
+                  </select>
+                </div>
+
+                <div className="flex items-end">
+                  <label
+                    htmlFor="hasLivestock"
+                    className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-fg"
+                  >
+                    <input
+                      type="checkbox"
+                      id="hasLivestock"
+                      className="h-3.5 w-3.5 rounded border-border accent-primary"
+                      checked={hasLivestock}
+                      onChange={(e) => setHasLivestock(e.target.checked)}
+                    />
+                    <span>{tr(language, 'Tengo ganado', 'I raise livestock')}</span>
+                  </label>
+                </div>
+              </div>
+            </details>
 
             <Button type="submit" size="sm" disabled={saving}>
               <Plus className="h-3.5 w-3.5" />
-              {editingParcelId
-                ? tr(language, 'Guardar cambios', 'Save changes')
-                : tr(language, 'Guardar campo', 'Save field')}
+              {saving
+                ? tr(language, 'Guardando...', 'Saving...')
+                : editingParcelId
+                  ? tr(language, 'Guardar cambios', 'Save changes')
+                  : tr(language, 'Guardar parcela', 'Save field')}
             </Button>
           </div>
         </form>

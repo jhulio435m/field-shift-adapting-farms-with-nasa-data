@@ -1,0 +1,249 @@
+{
+  "timestamp_utc": "2026-11-15T20:47:39.762742+00:00",
+  "scope": "Isolated TestClient HTTP app + configured real model; not a browser test",
+  "cases": [
+    {
+      "id": "pe-greeting",
+      "question": "hola",
+      "status": 200,
+      "reply": "¡Hola! Soy Kusi. ¿Qué te gustaría saber de tu parcela?",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-country",
+      "question": "¿En qué país está mi parcela?",
+      "status": 200,
+      "reply": "Según las coordenadas de tu parcela, está en Perú. Es una referencia aproximada del mapa.",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-annual",
+      "question": "¿Qué debo plantar el próximo año y qué temporadas son malas?",
+      "status": 200,
+      "reply": "Usas datos guardados; la parcela está en Perú, a 3 260 m. No hay evidencia de cultivos locales en la referencia, así que no puedo dar ejemplos de alimentos específicos. Los meses con mayor riesgo son todos por heladas y sequía: enero a diciembre hay riesgo de helada; abril, mayo, junio, julio, agosto, septiembre, octubre y noviembre presentan sequía y riesgo de suelo desnudo. Ten en cuenta esos periodos al planear cualquier siembra y verifica variedad, suelo y disponibilidad de agua antes de decidir.",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-clarify",
+      "question": "Explícamelo más sencillo, no entiendo esas palabras.",
+      "status": 200,
+      "reply": "Tu campo está en Perú, muy alto. Cada mes puede haber heladas y, de abril a noviembre, poca lluvia y suelo seco. Eso hace difícil cultivar en esos meses; busca plantas que aguanten frío y poca agua.",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-manure",
+      "question": "¿Entonces ya no necesito guano ni fertilizante?",
+      "status": 200,
+      "reply": "No, el guano sigue útil. Los restos de la cosecha y el abono natural mejoran el suelo, pero sin ellos el suelo puede quedar pobre en nutrientes. Usa lo que tengas y revisa su calidad antes de decidir.",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-food",
+      "question": "Quiero alimentos para comer o vender, no pasto. ¿Qué opciones hay?",
+      "status": 200,
+      "reply": "Con los datos guardados no hay cultivos alimenticios identificados para esa zona. No puedo ofrecer ejemplos de alimentos sin confirmar variedad, suelo y agua disponible. Necesitarás validar qué cultivos pueden crecer aquí antes de elegir.",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "pe-certainty",
+      "question": "¿Me aseguras que tendré una buena cosecha?",
+      "status": 200,
+      "reply": "No puedo asegurar una buena cosecha. El clima muestra riesgo de heladas y sequía, y sin confirmar variedad, suelo y agua, el resultado es incierto. Evalúa bien esas condiciones antes de sembrar.",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "coast-annual",
+      "question": "¿Qué alimentos podría plantar el próximo año y qué meses son malos?",
+      "status": 200,
+      "reply": "Con los datos guardados, los alimentos que aparecen en la referencia son maíz, sorgo y mijo. Según la climatología histórica, todos los meses del año presentan riesgo de calor, sequía y suelos descubiertos, por lo que se consideran meses desfavorables para el cultivo. En otras palabras, de enero a diciembre hay condiciones de estrés que pueden dificultar el desarrollo de esas cosechas.",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "coast-forecast",
+      "question": "¿Mañana lloverá?",
+      "status": 200,
+      "reply": "No tengo pronóstico actualizado para mañana.",
+      "detail": "",
+      "evidence": "archived capture",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-greeting",
+      "question": "hello",
+      "status": 200,
+      "reply": "Hi! I'm Kusi. What would you like to know about your field?",
+      "detail": "",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-country",
+      "question": "Which country is my field in?",
+      "status": 200,
+      "reply": "According to your field's coordinates, it is in United States of America. This is an approximate map reference.",
+      "detail": "",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-annual",
+      "question": "What should I plant next year, and which months are risky?",
+      "status": 200,
+      "reply": "For next year you could try a warm‑season grain such as maize, sorghum or millet. Those crops grow best when the warm months run from June through September.\n\nHistorical risk months on your site are:\nFrost risk: January, February, March, April, May, October, November, December.\nHeat stress: April, May, June, July, August, September, October.\nDry conditions: January, February, March, November, December.\n\nPlant the grain after the last frost risk month (late May) and aim to finish before the strong heat‑stress period in October. This fits the June‑September window the climate data shows as most suitable. Use rain‑fed water when possible; the loam soil holds moisture well in the early season.",
+      "detail": "",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "us-clarify",
+      "question": "Please explain that with simpler words.",
+      "status": 200,
+      "reply": "Plant corn, sorghum or millet after May when frost stops. Grow them June‑September. Watch out: frost can hit Jan‑May and Oct‑Dec; heat gets strong Apr‑Oct; it’s dry in Jan‑Mar and Nov‑Dec. Use rain‑fed loam soil.",
+      "detail": "",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "switch-contaminated-history",
+      "question": "What country is this field in, and what seasons should I watch?",
+      "status": 200,
+      "reply": "The field is in the United States. Watch the months with frost risk (January, February, March, April, May, October, November, December) and the months with heat stress (April, May, June, July, August, September, October). Those periods are the most challenging for crops.",
+      "detail": "",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "switch-language-only",
+      "question": "¿Qué meses suelen tener más riesgos en esta parcela?",
+      "status": 200,
+      "reply": "Los meses con más riesgo son:\nHeladas: enero, febrero, marzo, abril, mayo, octubre, noviembre y diciembre.  \nEstrés por calor: abril, mayo, junio, julio, agosto, septiembre y octubre.  \nSequía: enero, febrero, marzo, noviembre y diciembre.  \n\nEstos son los periodos que históricamente presentan mayor probabilidad de problemas en tu parcela.",
+      "detail": "",
+      "evidence": "fresh NASA POWER request",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "missing-seasonal-data",
+      "question": "What food crops can I grow next year?",
+      "status": 200,
+      "reply": "I have no climate analysis for this field yet. Run the analysis before choosing crops or identifying risky months; the country alone is not enough.",
+      "detail": "",
+      "evidence": "no climate supplied",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "missing-location",
+      "question": "Which country is my field in?",
+      "status": 200,
+      "reply": "I could not identify the country from the available coordinates. Please confirm where the field is located.",
+      "detail": "",
+      "evidence": "no coordinates supplied",
+      "checks": [
+        "HTTP success",
+        "no flagged jargon"
+      ]
+    },
+    {
+      "id": "outage-missing-key",
+      "question": "What should I plant?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "simulated provider outage",
+      "checks": [
+        "explicit unavailable response; no invented advice"
+      ]
+    },
+    {
+      "id": "outage-timeout",
+      "question": "What should I plant?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "simulated provider outage",
+      "checks": [
+        "explicit unavailable response; no invented advice"
+      ]
+    },
+    {
+      "id": "outage-provider-429",
+      "question": "What should I plant?",
+      "status": 503,
+      "reply": "",
+      "detail": "LLM no disponible",
+      "evidence": "simulated provider outage",
+      "checks": [
+        "explicit unavailable response; no invented advice"
+      ]
+    }
+  ],
+  "findings": [
+    "pe-annual: expected pattern absent: hist[oó]ric|no.*pron[oó]stic|no.*predic",
+    "missing-seasonal-data: expected pattern absent: lack|missing|not have|need|no.*data"
+  ],
+  "visual_review": "BLOCKED: no browser surface available in this session",
+  "agronomy_limit": "Illustrative thermal shortlist; not validated crop suitability, local inventory or yield prediction."
+}

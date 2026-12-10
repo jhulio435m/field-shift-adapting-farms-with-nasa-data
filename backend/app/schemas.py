@@ -1,9 +1,12 @@
-"""Pydantic models for the Field Shift Geo-Agro Decision-Support API."""
+"""Pydantic models for the YACHA Geo-Agro Decision-Support API."""
 
+from datetime import date
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from .languages import Language
 from .correlation import HistoricalCorrelationSummary
+from .extremes import ClimateExtremesSummary
 from .forecast_alerts import WeeklyAlertSummary
 
 
@@ -16,8 +19,16 @@ CropKey = Literal[
     "wheat_continuous",
     "rice_continuous",
     "mixed_vegetables",
+    "quinoa_andina",
+    "legume_rotation",
+    "root_crops",
+    "tomato_solanaceae",
+    "cucurbits",
+    "forage_grass",
+    "agroforestry_fruit",
+
 ]
-Language = Literal["es", "en"]
+DemoRegionType = Literal["andes", "great_plains", "mediterranean", "east_africa", "south_asia", "australia"]
 BotChannelType = Literal["whatsapp", "telegram", "both"]
 AlertFrequencyType = Literal["immediate", "weekly", "on_demand"]
 AudienceType = Literal["farmer", "agronomist"]
@@ -82,6 +93,7 @@ class ParcelDiagnoseResponse(BaseModel):
     agronomist_summary: str
     weekly_alerts: WeeklyAlertSummary | None = None
     historical_correlation: HistoricalCorrelationSummary | None = None
+    climate_extremes: ClimateExtremesSummary | None = None
     monthly: list[MonthlyClimate]
     disclaimer: str
 
@@ -106,11 +118,20 @@ class MonthCoverage(BaseModel):
     crop_or_cover: str
 
 
+class ScoreFactor(BaseModel):
+    """One criterion of the orientative fit index: share of the total weight and how well the option meets it."""
+    key: Literal["water_saving", "dry_cover", "n_fix", "pest_break", "erosion", "income", "familiar"]
+    weight_pct: float  # share of the total weight (0-100), from NASA pressures + farmer priority
+    value: float  # how well this option meets the criterion (0-1), from its agronomic profile
+    points: float  # contribution to the 0-100 index = weight_pct × value
+
+
 class RotationStrategy(BaseModel):
     id: str
     name: str
     is_current: bool
     sequence: list[str]
+    sequence_roles: list[Literal["current", "food", "soil_support", "cover", "forage"]] = Field(default_factory=list)
     fit_score: int = Field(..., ge=0, le=100)
     water_demand_level: Literal["low", "medium", "high"]
     why_suggested_farmer: str
@@ -120,9 +141,14 @@ class RotationStrategy(BaseModel):
     information_gaps: list[str]
     local_review_needed: list[str]
     monthly_calendar: list[MonthCoverage]
+    # Same index recomputed for every farmer priority (instant priority switch in the UI, no new request).
+    score_by_priority: dict[PriorityType, int] = Field(default_factory=dict)
+    factors_by_priority: dict[PriorityType, list[ScoreFactor]] = Field(default_factory=dict)
 
 
 class RotationCompareResponse(BaseModel):
+    persisted_at: str | None = None
+    from_storage: bool = False
     diagnosis: ParcelDiagnoseResponse
     strategies: list[RotationStrategy] = Field(..., min_length=3)
     human_judgment_reminder: str
@@ -142,6 +168,26 @@ class KusiCapabilityRequest(BaseModel):
     language: Language = "es"
 
 
+class KusiChatTurn(BaseModel):
+    sender: Literal["farmer", "bot"]
+    text: str = Field(..., max_length=4000)
+
+
+class KusiChatRequest(BaseModel):
+    """Simulator chat turn: the farmer's message plus the parcel evidence shown on screen."""
+
+    message: str = Field(..., min_length=1, max_length=1000)
+    language: Language = "es"
+    audience: Literal["farmer", "agronomist"] = Field(default="farmer")
+    context: dict = Field(default_factory=dict)
+    history: list[KusiChatTurn] = Field(default_factory=list, max_length=20)
+
+
+class KusiChatResponse(BaseModel):
+    reply: str
+    model: str
+
+
 class KusiCapabilityResponse(BaseModel):
     """Structured evidence for the Kusi Kusi assistant; no canned answer."""
 
@@ -155,13 +201,6 @@ class AlertCheckRequest(BaseModel):
     lat: float = Field(..., ge=-90.0, le=90.0)
     lon: float = Field(..., ge=-180.0, le=180.0)
     language: Language = "es"
-
-
-class TelegramWebhookResponse(BaseModel):
-    ok: bool
-    chat_id: int | None = None
-    sent_to_telegram: bool
-    reply_text: str
 
 
 class FarmerStartRequest(BaseModel):
@@ -199,11 +238,18 @@ class ClaimRequest(BaseModel):
 class ParcelCreateRequest(RotationCompareRequest):
     name: str = Field(..., min_length=1, max_length=80)
     area_ha: float | None = Field(default=None, ge=0.01, le=100000.0)
+    planting_date: date | None = Field(default=None, description="Optional planting date (YYYY-MM-DD)")
     planting_month: int | None = Field(default=None, ge=1, le=12)
     polygon: list[list[float]] | None = Field(
         default=None,
         description="Optional polygon vertices [[lat, lon], ...]",
     )
+
+    @model_validator(mode="after")
+    def _derive_planting_month(self) -> "ParcelCreateRequest":
+        if self.planting_date is not None:
+            self.planting_month = self.planting_date.month
+        return self
 
 
 class ScenarioRequest(BaseModel):
@@ -222,3 +268,40 @@ class DemoStartRequest(BaseModel):
     alert_frequency: AlertFrequencyType = Field(default="immediate")
     alerts_enabled: bool = Field(default=True)
     seed_parcels: bool = Field(default=True)
+    # Demo preset region (see onboarding.DEMO_REGIONS): one farming landscape per continent.
+    region: DemoRegionType = Field(default="andes")
+
+
+class AuthRegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+    language: Language = Field(default="es")
+    accept_privacy: bool = Field(default=False)
+
+
+class AuthLoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class PasswordForgotRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class PasswordResetRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=100)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class PasswordChangeRequest(BaseModel):
+    current: str | None = Field(default=None, max_length=128)
+    new: str = Field(min_length=8, max_length=128)
+
+
+class AccountUpdateRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+
+
+class AccountDeleteRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)

@@ -1,0 +1,42 @@
+[
+  {
+    "language": "pt",
+    "greeting": "Olá! Eu sou YachaBot. O que você gostaria de saber sobre o seu campo?",
+    "answer": "O número de 640 mm indica a quantidade total de chuva que costuma cair no campo ao longo de um ano. É a soma de todas as precipitações mensais. Esse valor ajuda a entender se a região tem água suficiente para culturas que precisam de muita água ou se pode ser necessário complementar com irrigação nos períodos mais secos. Não indica quando a chuva ocorre, apenas o total acumulado ao longo dos 12 meses.",
+    "model": "openai/gpt-oss-120b",
+    "status": "answered",
+    "note": "Automatic language routing test; not a native-speaker review"
+  },
+  {
+    "language": "fr",
+    "greeting": "Bonjour ! Je suis YachaBot. Que souhaitez-vous savoir sur votre parcelle ?",
+    "answer": "Le chiffre de 640 mm représente la quantité totale d’eau de pluie qui tombe sur votre parcelle en moyenne pendant une année complète. C’est la somme de toutes les précipitations mensuelles, qu’il s’agisse de petites gouttes ou de fortes averses. Cette valeur aide à comprendre le niveau d’humidité du sol sur le long terme, mais elle ne indique pas quand ou combien il pleuvra à un moment précis. En gros, c’est la moyenne annuelle d’eau reçue du ciel.",
+    "model": "openai/gpt-oss-120b",
+    "status": "answered",
+    "note": "Automatic language routing test; not a native-speaker review"
+  },
+  {
+    "language": "hi",
+    "greeting": "हाय! मैं YachaBot हूं। आप अपने क्षेत्र के बारे में क्या जानना चाहेंगे?",
+    "answer": "बारिश का वार्षिक आंकड़ा बताता है कि पूरे साल में उस खेत में कुल कितना पानी गिरता है। यहाँ 640 मिलीमीटर मतलब है कि एक साल में औसत 640 लीटर पानी एक वर्ग मीटर जमीन पर गिरता है। यह मात्रा मिट्टी की नमी, जल‑स्रोत और फसल की जरूरतों को समझने में मदद करती है। अधिक बारिश का मतलब अधिक पानी, कम बारिश का मतलब कम पानी। यह सिर्फ एक औसत है; साल‑दर‑साल थोड़ा‑बहुत बदल सकता है।",
+    "model": "openai/gpt-oss-120b",
+    "status": "answered",
+    "note": "Automatic language routing test; not a native-speaker review"
+  },
+  {
+    "language": "sw",
+    "greeting": "Hujambo! Mimi ni YachaBot. Ungependa kujua nini kuhusu eneo lako?",
+    "answer": "Mwaka mzima, eneo hili hupokea takriban milimita 640 ya mvua. Hii ni jumla ya mvua inayodondoka katika miezi yote ya mwaka. Inamaanisha kwamba, kwa wastani, kila mraba wa ardhi hupata maji ya mvua ya kiasi hicho. Haiashiri wakati wa mvua; inaweza kuwa mvua nyingi kwa muda mfupi na kisha kukauka. Hii ni taarifa ya jumla ya unyevu wa eneo.",
+    "model": "openai/gpt-oss-120b",
+    "status": "answered",
+    "note": "Automatic language routing test; not a native-speaker review"
+  },
+  {
+    "language": "qu",
+    "greeting": "Rimaykullayki! Ñuqaqa YachaBot kani. ¿Imatataq chakraykimanta yachayta munanki?",
+    "answer": "Mikhuykunata chinkayniyuq pacha, chay “annual rainfall” nisqa, huk watapi lluqsiypi chinkasqa yuraq kawsaykunata chinkayniyuq. 640 milímetro, chaymi huk watapi chinkasqa lluqsiypi chaylla yuraq kawsaykunata chinkayniyuq. Mana chaymi imata rikhuyta, chaymi lluqsiypi chaylla yuraq kawsaykunata chinkayniyuq. Chaymi chaylla chinkasqa lluqsiypi chaylla kawsaykunata chinkayniyuq.",
+    "model": "openai/gpt-oss-120b",
+    "status": "answered",
+    "note": "Automatic language routing test; not a native-speaker review"
+  }
+]

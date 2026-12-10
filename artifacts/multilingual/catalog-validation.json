@@ -1,0 +1,32 @@
+{
+  "pt": {
+    "messages": 1291,
+    "required_missing": 0,
+    "invalid_placeholders": 0,
+    "native_review": "pending"
+  },
+  "fr": {
+    "messages": 1291,
+    "required_missing": 0,
+    "invalid_placeholders": 0,
+    "native_review": "pending"
+  },
+  "hi": {
+    "messages": 1286,
+    "required_missing": 0,
+    "invalid_placeholders": 0,
+    "native_review": "pending"
+  },
+  "sw": {
+    "messages": 1285,
+    "required_missing": 0,
+    "invalid_placeholders": 0,
+    "native_review": "pending"
+  },
+  "qu": {
+    "messages": 1286,
+    "required_missing": 0,
+    "invalid_placeholders": 0,
+    "native_review": "pending"
+  }
+}
